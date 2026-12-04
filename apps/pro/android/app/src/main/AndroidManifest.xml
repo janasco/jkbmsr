@@ -15,7 +15,12 @@
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <!-- Android 11 and below express BLE access through these. -->
+    <!-- Android 11 and below express BLE access through these. ACCESS_FINE_LOCATION
+         is capped at API 30 because that is where the OS stops requiring it for
+         scanning: on Android 12+ BLUETOOTH_SCAN carries neverForLocation and the app
+         requests no location. The Play Minimum Scope Location policy (enforced
+         2027-01-27) is answered by declaring this legacy BLE-scan use, not by
+         removing a permission the OS still requires there. -->
     <uses-permission android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
