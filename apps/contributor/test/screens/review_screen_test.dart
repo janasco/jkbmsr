@@ -11,7 +11,9 @@ import 'package:jkbmsr_contributor/models/contribution_selection.dart';
 import 'package:jkbmsr_contributor/screens/review_screen.dart';
 import 'package:jkbmsr_contributor/services/contribution_export.dart';
 import 'package:jkbmsr_contributor/services/contribution_uploader.dart';
+import 'package:jkbmsr_contributor/services/pending_submission_store.dart';
 
+import '../support/fake_pending_store.dart';
 import '../support/fake_universal_ble.dart';
 import '../support/jk02_fixtures.dart';
 
@@ -23,6 +25,7 @@ Future<void> _pumpReview(
   ConsentRecord? consent,
   ContributionUploader? uploader,
   ContributionExporter? exporter,
+  PendingSubmissionStore? pendingStore,
 }) async {
   tester.view.physicalSize = const Size(1200, 7000);
   tester.view.devicePixelRatio = 1.0;
@@ -37,9 +40,24 @@ Future<void> _pumpReview(
         consent: consent,
         uploader: uploader,
         exporter: exporter,
+        // A widget test that is not about persistence must not touch real app
+        // storage (nor hang on its I/O under the fake clock).
+        pendingStore: pendingStore ?? FakePendingSubmissionStore(),
       ),
     ),
   );
+}
+
+/// The review screen writes the pending file with real file I/O, whose future
+/// does not advance under the fake clock of a widget test. The tap and the
+/// waiting must happen inside `runAsync`, so the write starts and finishes in
+/// the real event loop; then the widget is pumped normally.
+Future<void> _tapAndSettleWithIo(WidgetTester tester, Finder finder) async {
+  await tester.runAsync(() async {
+    await tester.tap(finder);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+  });
+  await tester.pumpAndSettle();
 }
 
 /// The payload size shown in the summary, in bytes.
@@ -201,6 +219,7 @@ void main() {
     expect(
       find.text(SubmitStrings.failureMessage(
         const SubmitFailure(kind: SubmitFailureKind.server),
+        savedForRetry: true,
       )),
       findsOneWidget,
     );
@@ -235,6 +254,105 @@ void main() {
       find.widgetWithText(OutlinedButton, SubmitStrings.exportButton),
       findsNothing,
     );
+  });
+
+  testWidgets(
+      'a 5xx failure is saved, and a fresh store reads the payload and code back',
+      (WidgetTester tester) async {
+    final dir = Directory.systemTemp.createTempSync('contributor-review-pending');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final codes = InMemoryCodeStore();
+    final store = PendingSubmissionStore(
+      supportDirectory: () async => dir,
+      codeStore: codes,
+    );
+    final uploader = ContributionUploader(
+      client: MockClient((_) async => http.Response('{"error":"boom"}', 500)),
+    );
+
+    await _pumpReview(tester, uploader: uploader, pendingStore: store);
+    await tester.enterText(find.byType(TextField), ' ABCD-1234 ');
+    await _tapAndSettleWithIo(
+      tester,
+      find.widgetWithText(FilledButton, ReviewStrings.submit),
+    );
+
+    // The copy claims a saved capture only because it really was saved.
+    expect(find.textContaining('saved on this phone'), findsOneWidget);
+
+    // A different instance, as the app has after a restart.
+    final fresh = PendingSubmissionStore(
+      supportDirectory: () async => dir,
+      codeStore: codes,
+    );
+    final loaded = await tester.runAsync(() => fresh.load());
+
+    expect(loaded, isNotNull);
+    final expected = sampleContribution()
+        .withSerial('2021602096', include: false)
+        .encode(selection: ContributionSelection.defaults());
+    expect(loaded!.payload, expected);
+    expect(loaded.accountCode, 'ABCD-1234');
+    expect(loaded.hadAccountCode, isTrue);
+    // The code is an account identifier: it must not travel in the document.
+    expect(loaded.payload, isNot(contains('ABCD-1234')));
+  });
+
+  testWidgets('a 400 is not saved, because a retry cannot fix it',
+      (WidgetTester tester) async {
+    final dir = Directory.systemTemp.createTempSync('contributor-review-400');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final codes = InMemoryCodeStore();
+    final store = PendingSubmissionStore(
+      supportDirectory: () async => dir,
+      codeStore: codes,
+    );
+    final uploader = ContributionUploader(
+      client: MockClient((_) async => http.Response('{"error":"bad"}', 400)),
+    );
+
+    await _pumpReview(tester, uploader: uploader, pendingStore: store);
+    await _tapAndSettleWithIo(
+      tester,
+      find.widgetWithText(FilledButton, ReviewStrings.submit),
+    );
+
+    expect(await tester.runAsync(() => store.load()), isNull);
+    expect(codes.value, isNull);
+    // The 400 copy still does not promise a fallback that would fail again.
+    expect(find.textContaining('saved on this phone'), findsNothing);
+  });
+
+  testWidgets('a second retryable failure keeps the newest and says so',
+      (WidgetTester tester) async {
+    final dir = Directory.systemTemp.createTempSync('contributor-review-replace');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final store = PendingSubmissionStore(
+      supportDirectory: () async => dir,
+      codeStore: InMemoryCodeStore(),
+    );
+    final uploader = ContributionUploader(
+      client: MockClient((_) async => http.Response('{"error":"boom"}', 500)),
+    );
+
+    await _pumpReview(tester, uploader: uploader, pendingStore: store);
+    await _tapAndSettleWithIo(
+      tester,
+      find.widgetWithText(FilledButton, ReviewStrings.submit),
+    );
+    expect(find.text(SubmitStrings.replacedPendingHint), findsNothing);
+
+    await _tapAndSettleWithIo(
+      tester,
+      find.widgetWithText(FilledButton, ReviewStrings.submit),
+    );
+    expect(find.text(SubmitStrings.replacedPendingHint), findsOneWidget);
   });
 
   testWidgets('a 429 is surfaced with its Retry-After, not retried',

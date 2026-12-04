@@ -8,7 +8,7 @@ publish_to: 'none'
 # The Android build reads both from here (android/app/build.gradle.kts uses
 # flutter.versionName / flutter.versionCode), and lib/services/app_info.dart
 # mirrors it by hand for the payload's `app.version`.
-version: 1.0.17+18
+version: 1.0.18+19
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -24,6 +24,12 @@ dependencies:
   # until their own migration is reviewed.
   bms_core:
     path: ../../packages/bms_core
+  # Stores the optional Contributor code for a capture that is waiting to be
+  # retried. The code is an account identifier, so it must never sit in the
+  # payload JSON beside the redacted capture; this keeps it in the OS
+  # keystore-backed store instead. apps/pro uses the same package for its
+  # biometric unlock token. See lib/services/pending_submission_store.dart.
+  flutter_secure_storage: ^11.2.0
   # Persists the single first-run consent decision (a bool + a UTC timestamp).
   # apps/ble has no local key-value store (its persistent state is the sqflite
   # logbook), and Contributor has none at all yet, so a minimal key-value store

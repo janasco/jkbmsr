@@ -42,7 +42,18 @@ enum SubmitFailureKind {
   server,
 
   /// Any other non-201 status.
-  unexpected,
+  unexpected;
+
+  /// A failure that a later retry could plausibly fix: the server was not
+  /// reached, the attempt timed out, or the server failed (`5xx`).
+  ///
+  /// Everything else is deliberately excluded. A `400`/`413`/`415` describes
+  /// this document, so the same bytes would be refused again; a `429` says the
+  /// limiter needs time, and retrying behind the user's back is exactly what
+  /// the uploader promises not to do. Only a retryable failure is persisted for
+  /// the Home retry path.
+  bool get isRetryable =>
+      this == SubmitFailureKind.offline || this == SubmitFailureKind.server;
 }
 
 /// A successful submission. [receivedAt] is the server's timestamp when it

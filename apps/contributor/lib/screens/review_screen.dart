@@ -7,6 +7,7 @@ import '../models/contribution.dart';
 import '../models/contribution_selection.dart';
 import '../services/contribution_export.dart';
 import '../services/contribution_uploader.dart';
+import '../services/pending_submission_store.dart';
 import '../widgets/app_surface.dart';
 
 /// Review-before-submit (plan §3.4): the exact payload, with per-field opt-out.
@@ -17,10 +18,12 @@ import '../widgets/app_surface.dart';
 /// size shown is the size of those bytes.
 ///
 /// Submitting posts exactly those bytes to the anonymous endpoint (plan §3.5)
-/// and shows the returned receipt id; the fallback writes the same bytes to a
-/// `.json` file and hands it to the OS share sheet, so a transport or server
-/// failure never loses a contribution. A `400` is the exception: the document
-/// itself is unreadable, so exporting it would fail the same way.
+/// and shows the returned receipt id. A retryable failure (offline, timeout,
+/// `5xx`) is also saved on the phone so Home can offer a real retry after the
+/// app is closed. The fallback writes the same bytes to a `.json` file and
+/// hands it to the OS share sheet, so a transport or server failure never
+/// loses a contribution. A `400` is the exception: the document itself is
+/// unreadable, so it is neither saved for retry nor offered as an export.
 class ReviewScreen extends StatefulWidget {
   const ReviewScreen({
     super.key,
@@ -29,6 +32,7 @@ class ReviewScreen extends StatefulWidget {
     this.consent,
     this.uploader,
     this.exporter,
+    this.pendingStore,
     this.onSubmitted,
   });
 
@@ -49,6 +53,11 @@ class ReviewScreen extends StatefulWidget {
   /// exercised without a platform plugin.
   final ContributionExporter? exporter;
 
+  /// The retry store for a failure that a later attempt could fix. Injected in
+  /// tests so the write goes to a temporary directory and the code to an
+  /// in-memory store, never the real app storage.
+  final PendingSubmissionStore? pendingStore;
+
   /// Called when a submit succeeds, so the screen underneath can state that
   /// the capture was sent even if the user leaves with the system back gesture.
   final ValueChanged<SubmitReceipt>? onSubmitted;
@@ -65,6 +74,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
       widget.uploader ?? ContributionUploader();
   late final ContributionExporter _exporter =
       widget.exporter ?? ContributionExporter();
+  late final PendingSubmissionStore _pendingStore =
+      widget.pendingStore ?? PendingSubmissionStore();
 
   /// Serial is opt-in and off by default.
   bool _includeSerial = false;
@@ -80,6 +91,13 @@ class _ReviewScreenState extends State<ReviewScreen> {
 
   /// The reason the last submit failed, if it did.
   SubmitFailure? _failure;
+
+  /// Whether this failure was persisted for a later retry. The copy only claims
+  /// the capture is saved when this is true.
+  bool _savedForRetry = false;
+
+  /// Whether saving this failure replaced a capture that was already waiting.
+  bool _replacedPending = false;
 
   /// Set after a successful export, so the user knows the file exists.
   bool _exported = false;
@@ -98,28 +116,58 @@ class _ReviewScreenState extends State<ReviewScreen> {
   String get _payload => _effective.encode(selection: _selection);
 
   /// Submits the payload. There is no automatic retry: a `429` is surfaced
-  /// honestly rather than hammering the limiter. Transport and server failures
-  /// leave the export path available; a `400` does not, because the same bytes
-  /// would be refused again.
+  /// honestly rather than hammering the limiter. A retryable failure (offline,
+  /// timeout, `5xx`) is saved on the phone so the donor can finish later from
+  /// Home; a `400` is not persisted because the same bytes would be refused
+  /// again. The export path stays available for every failure except a `400`.
   Future<void> _onSubmitPressed() async {
     if (_busy != _BusyAction.none) return;
     setState(() {
       _busy = _BusyAction.submit;
       _failure = null;
+      _savedForRetry = false;
+      _replacedPending = false;
       _exported = false;
     });
 
-    final result = await _uploader.submit(_payload, accountCode: _accountCode);
+    // Capture the exact document being sent. A later edit to the review fields
+    // must not change what a retry would upload.
+    final payload = _payload;
+    final result = await _uploader.submit(payload, accountCode: _accountCode);
     if (!mounted) return;
+
+    final failure = result.failure;
+    var savedForRetry = false;
+    var replacedPending = false;
+    if (failure != null && failure.kind.isRetryable) {
+      try {
+        final saved = await _pendingStore.save(
+          payload: payload,
+          accountCode: _accountCode,
+        );
+        savedForRetry = true;
+        replacedPending = saved.replacedExisting;
+      } catch (_) {
+        // Saving failed. The export path remains, and the copy must not claim a
+        // saved capture that does not exist.
+        savedForRetry = false;
+      }
+    }
+    if (!mounted) return;
+
     final receipt = result.receipt;
     setState(() {
       _busy = _BusyAction.none;
       if (result.isSuccess) {
         _receipt = receipt;
         _failure = null;
+        _savedForRetry = false;
+        _replacedPending = false;
       } else {
         _receipt = null;
-        _failure = result.failure;
+        _failure = failure;
+        _savedForRetry = savedForRetry;
+        _replacedPending = replacedPending;
       }
     });
     if (receipt != null) widget.onSubmitted?.call(receipt);
@@ -238,7 +286,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
             const SizedBox(height: 16),
             if (_receipt != null) _SuccessCard(receipt: _receipt!, serialShared: _effective.redaction.serialNumber == 'shared'),
             if (_failure != null) ...[
-              _FailureCard(failure: _failure!),
+              _FailureCard(
+                failure: _failure!,
+                savedForRetry: _savedForRetry,
+                replacedPending: _replacedPending,
+              ),
               const SizedBox(height: 16),
             ],
             if (_exported) ...[
@@ -403,9 +455,19 @@ class _SuccessCard extends StatelessWidget {
 
 /// Shown after a failed submit, with the honest reason and the export hint.
 class _FailureCard extends StatelessWidget {
-  const _FailureCard({required this.failure});
+  const _FailureCard({
+    required this.failure,
+    this.savedForRetry = false,
+    this.replacedPending = false,
+  });
 
   final SubmitFailure failure;
+
+  /// True only when the capture was actually persisted for a later retry.
+  final bool savedForRetry;
+
+  /// True when this save replaced a capture that was already waiting.
+  final bool replacedPending;
 
   @override
   Widget build(BuildContext context) {
@@ -425,13 +487,24 @@ class _FailureCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    SubmitStrings.failureMessage(failure),
+                    SubmitStrings.failureMessage(
+                      failure,
+                      savedForRetry: savedForRetry,
+                    ),
                     style: theme.textTheme.bodyMedium
                         ?.copyWith(color: theme.colorScheme.onErrorContainer),
                   ),
                 ),
               ],
             ),
+            if (replacedPending) ...[
+              const SizedBox(height: 8),
+              Text(
+                SubmitStrings.replacedPendingHint,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.onErrorContainer),
+              ),
+            ],
             const SizedBox(height: 8),
             // A 400 means the server could not read the document at all, so the
             // same bytes exported to a file would be refused later too. The

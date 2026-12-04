@@ -225,43 +225,67 @@ abstract final class SubmitStrings {
   static const String discardConfirmKeep = 'Keep it';
 
   // Failure ----------------------------------------------------------------
-  /// Offered beside every failure so a contribution is never lost.
+  /// Offered beside every failure that keeps the export path. It names the
+  /// control (the share sheet) instead of promising a later send to a
+  /// destination the app does not have.
   static const String exportHint =
-      'Nothing is lost. You can save the file and send it later.';
+      'You can also export a copy as a file and choose where it goes.';
+
+  /// Shown when a second retryable failure replaced the capture that was
+  /// already waiting, so "keep the newest" is stated rather than silent.
+  static const String replacedPendingHint =
+      'A newer capture replaced the one that was already waiting to be sent.';
 
   static const String tryAgain = 'Try again';
 
   /// Turns a [SubmitFailure] into the sentence the user sees. The status code
   /// and any `Retry-After` are reported honestly rather than smoothed over.
-  static String failureMessage(SubmitFailure failure) {
+  ///
+  /// [savedForRetry] is set only when the capture really was persisted. A
+  /// retryable failure that could not be saved says the export path is the only
+  /// copy, rather than claiming a saved capture that does not exist.
+  static String failureMessage(
+    SubmitFailure failure, {
+    bool savedForRetry = false,
+  }) {
     switch (failure.kind) {
       case SubmitFailureKind.offline:
-        return 'Could not reach the server. Check your connection, or export '
-            'the file and share it later.';
+        return savedForRetry
+            ? 'Could not reach the server. This capture is saved on this '
+                'phone, so you can send it again from Home. You can also '
+                'export a copy as a file.'
+            : 'Could not reach the server. Check your connection. You can also '
+                'export a copy as a file.';
       case SubmitFailureKind.invalid:
         return 'The server could not read this contribution. This is likely a '
             'problem in the app, so please try again after updating it.';
       case SubmitFailureKind.tooLarge:
         return 'This contribution is larger than the 256 KB the server '
-            'accepts. Export the file instead.';
+            'accepts. Export a copy as a file instead.';
       case SubmitFailureKind.unsupportedMediaType:
-        return 'The server refused the upload format. Export the file instead.';
+        return 'The server refused the upload format. Export a copy as a file '
+            'instead.';
       case SubmitFailureKind.rateLimited:
         final wait = failure.retryAfter;
         final waitText = wait == null
             ? ''
             : ' Try again in about ${_humanWait(wait)}.';
         return 'Too many contributions from this connection right now.'
-            '$waitText You can also export the file instead.';
+            '$waitText You can also export a copy as a file instead.';
       case SubmitFailureKind.server:
-        return 'The server had a problem receiving this contribution. Please '
-            'try again later, or export the file instead.';
+        return savedForRetry
+            ? 'The server had a problem receiving this contribution. This '
+                'capture is saved on this phone, so you can send it again from '
+                'Home. You can also export a copy as a file.'
+            : 'The server had a problem receiving this contribution. Please '
+                'try again later, or export a copy as a file.';
       case SubmitFailureKind.unexpected:
         final code = failure.statusCode;
         return code == null
-            ? 'Something went wrong sending this contribution. Export the '
-                'file instead.'
-            : 'Something went wrong (HTTP $code). Export the file instead.';
+            ? 'Something went wrong sending this contribution. Export a copy '
+                'as a file instead.'
+            : 'Something went wrong (HTTP $code). Export a copy as a file '
+                'instead.';
     }
   }
 
@@ -280,4 +304,31 @@ abstract final class SubmitStrings {
       'it later from wherever you saved it.';
   static const String exportFailed =
       'Could not write the file. Please try again.';
+}
+
+/// Copy for a capture kept on the phone after a retryable failure.
+///
+/// The card lives on Home because that is the screen the app opens on, so it is
+/// the first thing a donor sees when they come back to finish the contribution.
+/// There is exactly one pending submission; a newer failure replaces it and the
+/// review screen says so.
+abstract final class PendingStrings {
+  static const String cardTitle = '1 capture waiting to be sent';
+  static const String cardBody =
+      'It is saved on this phone and has not reached the server. Retry when you '
+      'are ready, or discard it.';
+  static const String retry = 'Retry';
+  static const String discard = 'Discard';
+  static const String discarded = 'Saved capture discarded.';
+
+  /// The code was entered for this capture but secure storage could not read it
+  /// back. Submitting anonymously would quietly drop the link (and its points),
+  /// so the retry is refused and the payload is kept.
+  static const String codeUnreadable =
+      'The Contributor code for this capture could not be read, so it was not '
+      'sent. The capture is still saved on this phone.';
+
+  static const String retrySucceeded = 'Contribution sent.';
+  static const String retryFailed =
+      'Still could not send. The capture is still saved on this phone.';
 }

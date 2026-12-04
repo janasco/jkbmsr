@@ -12,9 +12,11 @@ import 'package:jkbmsr_contributor/screens/capture_screen.dart';
 import 'package:jkbmsr_contributor/screens/home_screen.dart';
 import 'package:jkbmsr_contributor/services/consent_controller.dart';
 import 'package:jkbmsr_contributor/services/consent_store.dart';
+import 'package:jkbmsr_contributor/services/contribution_uploader.dart';
 import 'package:jkbmsr_contributor/services/coverage_service.dart';
 import 'package:jkbmsr_contributor/theme/app_theme.dart';
 
+import '../support/fake_pending_store.dart';
 import '../support/fake_universal_ble.dart';
 
 /// The aggregate-only summary, as the endpoint returns it. Only the two counts
@@ -40,6 +42,13 @@ Widget _host(Widget child) => MaterialApp(
 CoverageService _respondingWith(int status, String body) => CoverageService(
       client: MockClient((_) async => http.Response(body, status)),
     );
+
+/// The pending store's real file I/O does not complete under the widget test's
+/// fake clock, and the storage contract has its own real-directory tests in
+/// `test/services/pending_submission_store_test.dart`. These widget tests use
+/// the in-memory double so they measure the screen: the card, Retry, Discard.
+const _savedPayload =
+    '{"schemaVersion":"1","contributionId":"c_waiting","bms":{}}';
 
 void main() {
   setUp(installFakeUniversalBle);
@@ -139,5 +148,147 @@ void main() {
     expect(controller.hasDecision, isFalse);
     // The gate is back, so contributing must be turned on again before capture.
     expect(find.text(ConsentStrings.title), findsOneWidget);
+  });
+
+  testWidgets('a saved capture shows on Home and Retry sends it once',
+      (WidgetTester tester) async {
+    final store = FakePendingSubmissionStore();
+    store.seed(payload: _savedPayload, accountCode: 'CODE-1');
+
+    var calls = 0;
+    http.Request? seen;
+    final uploader = ContributionUploader(
+      client: MockClient((request) async {
+        calls++;
+        seen = request;
+        return http.Response('{"id":"c_retried"}', 201);
+      }),
+    );
+
+    await tester.pumpWidget(
+      _host(
+        HomeScreen(
+          coverageService: _respondingWith(200, jsonEncode(_summary)),
+          pendingStore: store,
+          uploader: uploader,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(PendingStrings.cardTitle), findsOneWidget);
+
+    await tester.tap(
+      find.widgetWithText(FilledButton, PendingStrings.retry),
+    );
+    await tester.pumpAndSettle();
+
+    expect(calls, 1, reason: 'Retry must upload exactly once');
+    expect(seen, isNotNull);
+    expect(seen!.body, _savedPayload);
+    expect(seen!.headers['X-Contribution-Code'], 'CODE-1');
+
+    // Success clears the card, both stored halves, and says so plainly.
+    expect(find.text(PendingStrings.cardTitle), findsNothing);
+    expect(find.text(PendingStrings.retrySucceeded), findsOneWidget);
+    expect(await store.load(), isNull);
+    expect(store.codeStore.value, isNull);
+  });
+
+  testWidgets('a failed retry keeps the saved capture on Home',
+      (WidgetTester tester) async {
+    final store = FakePendingSubmissionStore();
+    store.seed(payload: _savedPayload, accountCode: 'CODE-1');
+
+    final uploader = ContributionUploader(
+      client: MockClient((_) async => http.Response('{"error":"boom"}', 500)),
+    );
+
+    await tester.pumpWidget(
+      _host(
+        HomeScreen(
+          coverageService: _respondingWith(200, jsonEncode(_summary)),
+          pendingStore: store,
+          uploader: uploader,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.widgetWithText(FilledButton, PendingStrings.retry),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(PendingStrings.cardTitle), findsOneWidget);
+    expect(find.text(PendingStrings.retryFailed), findsOneWidget);
+    final stillSaved = await store.load();
+    expect(stillSaved, isNotNull);
+    expect(stillSaved!.accountCode, 'CODE-1');
+  });
+
+  testWidgets('Retry refuses to send anonymously when the code cannot be read',
+      (WidgetTester tester) async {
+    final store = FakePendingSubmissionStore();
+    store.seed(payload: _savedPayload, accountCode: 'CODE-1');
+    // The keychain is unavailable after a restart.
+    store.codeStore.value = null;
+
+    var calls = 0;
+    final uploader = ContributionUploader(
+      client: MockClient((_) async {
+        calls++;
+        return http.Response('{"id":"c_anon"}', 201);
+      }),
+    );
+
+    await tester.pumpWidget(
+      _host(
+        HomeScreen(
+          coverageService: _respondingWith(200, jsonEncode(_summary)),
+          pendingStore: store,
+          uploader: uploader,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.widgetWithText(FilledButton, PendingStrings.retry),
+    );
+    await tester.pumpAndSettle();
+
+    expect(calls, 0,
+        reason: 'a missing code must not silently submit anonymously');
+    expect(find.text(PendingStrings.codeUnreadable), findsOneWidget);
+    expect(find.text(PendingStrings.cardTitle), findsOneWidget);
+    expect(await store.load(), isNotNull);
+  });
+
+  testWidgets('Discard clears the saved capture and the code',
+      (WidgetTester tester) async {
+    final store = FakePendingSubmissionStore();
+    store.seed(payload: _savedPayload, accountCode: 'CODE-1');
+
+    await tester.pumpWidget(
+      _host(
+        HomeScreen(
+          coverageService: _respondingWith(200, jsonEncode(_summary)),
+          pendingStore: store,
+          uploader: ContributionUploader(
+            client: MockClient((_) async => http.Response('{}', 201)),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(PendingStrings.discard));
+    await tester.pumpAndSettle();
+
+    expect(find.text(PendingStrings.cardTitle), findsNothing);
+    expect(find.text(PendingStrings.discarded), findsOneWidget);
+    expect(await store.load(), isNull);
+    expect(store.codeStore.value, isNull);
   });
 }
