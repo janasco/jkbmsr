@@ -483,15 +483,20 @@ class APIClient with RequestDeduplicationMixin {
 
   // --- Telemetry History (Cloud Service) ---
 
-  ({bool available, bool downsampled, List<CloudHistoryPoint> points}) _parseTelemetryHistory(Map<String, dynamic> data) {
+  ({bool available, bool downsampled, bool truncated, List<CloudHistoryPoint> points}) _parseTelemetryHistory(Map<String, dynamic> data) {
     final available = data['available'] as bool? ?? false;
     if (!available) {
-      return (available: false, downsampled: false, points: <CloudHistoryPoint>[]);
+      return (available: false, downsampled: false, truncated: false, points: <CloudHistoryPoint>[]);
     }
     final rows = (data['rows'] as List<dynamic>? ?? [])
         .map((item) => CloudHistoryPoint.fromJson(item as Map<String, dynamic>))
         .toList();
-    return (available: true, downsampled: data['downsampled'] as bool? ?? false, points: rows);
+    return (
+      available: true,
+      downsampled: data['downsampled'] as bool? ?? false,
+      truncated: data['truncated'] as bool? ?? false,
+      points: rows,
+    );
   }
 
   /// Cloud Service long-term history (up to 365 days) — what makes the new
@@ -502,7 +507,7 @@ class APIClient with RequestDeduplicationMixin {
   /// [CloudServiceRequiredException]: that's an access state, not a
   /// connectivity failure, so it's rethrown rather than papered over with
   /// stale cached data the account may no longer be entitled to see.
-  Future<({bool available, bool downsampled, List<CloudHistoryPoint> points, bool fromCache, DateTime? cachedAt})> getTelemetryHistory(
+  Future<({bool available, bool downsampled, bool truncated, List<CloudHistoryPoint> points, bool fromCache, DateTime? cachedAt})> getTelemetryHistory(
     String deviceId, {
     required String from,
     required String to,
@@ -516,7 +521,7 @@ class APIClient with RequestDeduplicationMixin {
         final data = _handleResponse(response) as Map<String, dynamic>;
         await CacheService.instance.cacheData(cacheKey, data);
         final parsed = _parseTelemetryHistory(data);
-        return (available: parsed.available, downsampled: parsed.downsampled, points: parsed.points, fromCache: false, cachedAt: null);
+        return (available: parsed.available, downsampled: parsed.downsampled, truncated: parsed.truncated, points: parsed.points, fromCache: false, cachedAt: null);
       } on CloudServiceRequiredException {
         rethrow;
       } catch (e) {
@@ -524,7 +529,7 @@ class APIClient with RequestDeduplicationMixin {
         if (cached != null) {
           final parsed = _parseTelemetryHistory(cached as Map<String, dynamic>);
           final cachedAt = await CacheService.instance.getCachedAt(cacheKey);
-          return (available: parsed.available, downsampled: parsed.downsampled, points: parsed.points, fromCache: true, cachedAt: cachedAt);
+          return (available: parsed.available, downsampled: parsed.downsampled, truncated: parsed.truncated, points: parsed.points, fromCache: true, cachedAt: cachedAt);
         }
         rethrow;
       }

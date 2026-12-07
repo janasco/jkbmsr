@@ -18,6 +18,16 @@ class DevicesScreen extends StatefulWidget {
 class _DevicesScreenState extends State<DevicesScreen> {
   final _bleService = BleBmsService();
 
+  /// Device ids with a connect attempt in flight. A second tap while one is
+  /// running is ignored, because starting a concurrent connect to the same
+  /// pack leaves two attempts racing for one GATT link.
+  final Set<String> _connecting = <String>{};
+
+  /// Why the last connect attempt failed. Returned by the service but
+  /// previously dropped, so a timeout left the owner on the same screen with no
+  /// explanation.
+  String? _connectError;
+
   @override
   void initState() {
     super.initState();
@@ -41,6 +51,26 @@ class _DevicesScreenState extends State<DevicesScreen> {
   /// discovered-device map on every call.
   void _triggerScan() {
     unawaited(_bleService.startBleScan());
+  }
+
+  /// Connects to [deviceId], keeping the row visibly busy while the attempt is
+  /// in flight and surfacing the service's reason when it fails.
+  Future<void> _connect(String deviceId) async {
+    if (_connecting.contains(deviceId)) return;
+    setState(() {
+      _connecting.add(deviceId);
+      _connectError = null;
+    });
+    final success = await _bleService.connectDevice(deviceId);
+    if (!mounted) return;
+    setState(() {
+      _connecting.remove(deviceId);
+      if (!success) {
+        _connectError = _bleService.lastConnectionError ??
+            'The connection to this device could not be established.';
+      }
+    });
+    if (success) widget.onConnected();
   }
 
   @override
@@ -190,6 +220,17 @@ class _DevicesScreenState extends State<DevicesScreen> {
           ),
           const SizedBox(height: 18),
 
+          if (_connectError != null) ...[
+            _ConnectErrorCard(
+              reason: _connectError!,
+              cardBg: cardBg,
+              borderColor: borderColor,
+              textPrimary: textPrimary,
+              onDismiss: () => setState(() => _connectError = null),
+            ),
+            const SizedBox(height: 14),
+          ],
+
           // DEVICES LIST
           const Text(
             'NEARBY BLUETOOTH DEVICES',
@@ -291,6 +332,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                 itemBuilder: (context, idx) {
                   final dev = devices[idx];
                   final isConn = connectedDevId != null && connectedDevId == dev.id;
+                  final isConnecting = _connecting.contains(dev.id);
                   final candidates =
                       DetectionEngine.candidatesFor(name: dev.name, serviceUuids: dev.serviceUuids);
                   final top = candidates.isEmpty ? null : candidates.first;
@@ -470,7 +512,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                           ),
                           const SizedBox(width: 8),
                           IconButton(
-                            tooltip: isConn ? 'Disconnect' : 'Connect',
+                            tooltip: isConnecting ? 'Connecting' : (isConn ? 'Disconnect' : 'Connect'),
                             style: IconButton.styleFrom(
                               backgroundColor: isConn
                                   ? const Color(0xFFEF4444).withValues(alpha: 0.15)
@@ -485,20 +527,28 @@ class _DevicesScreenState extends State<DevicesScreen> {
                               padding: const EdgeInsets.all(10),
                               minimumSize: const Size(40, 40),
                             ),
-                            onPressed: () async {
-                              if (isConn) {
-                                _bleService.disconnect();
-                              } else {
-                                final success = await _bleService.connectDevice(dev.id);
-                                if (success && mounted) {
-                                  widget.onConnected();
-                                }
-                              }
-                            },
-                            icon: Icon(
-                              isConn ? Icons.link_off_rounded : Icons.link_rounded,
-                              size: 20,
-                            ),
+                            onPressed: isConnecting
+                                ? null
+                                : () async {
+                                    if (isConn) {
+                                      await _bleService.disconnect();
+                                    } else {
+                                      await _connect(dev.id);
+                                    }
+                                  },
+                            icon: isConnecting
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Color(0xFF0284C7),
+                                    ),
+                                  )
+                                : Icon(
+                                    isConn ? Icons.link_off_rounded : Icons.link_rounded,
+                                    size: 20,
+                                  ),
                           ),
                         ],
                       ),
@@ -539,6 +589,68 @@ class _EntranceCard extends StatelessWidget {
           offset: Offset(0, 14 * (1 - t)),
           child: child,
         ),
+      ),
+    );
+  }
+}
+
+/// The reason a connect attempt failed, shown on the screen that started it.
+///
+/// Previously the service returned false and the caller did nothing, so a
+/// timeout looked identical to a tap that never registered. The card names the
+/// failure and can be dismissed; the row itself stays available for a retry.
+class _ConnectErrorCard extends StatelessWidget {
+  final String reason;
+  final Color cardBg;
+  final Color borderColor;
+  final Color textPrimary;
+  final VoidCallback onDismiss;
+
+  const _ConnectErrorCard({
+    required this.reason,
+    required this.cardBg,
+    required this.borderColor,
+    required this.textPrimary,
+    required this.onDismiss,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFEF4444).withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline_rounded, color: Color(0xFFEF4444), size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Could not connect',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textPrimary),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  reason,
+                  style: const TextStyle(fontSize: 11, height: 1.35, color: Color(0xFF64748B)),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Dismiss',
+            visualDensity: VisualDensity.compact,
+            onPressed: onDismiss,
+            icon: const Icon(Icons.close_rounded, size: 18, color: Color(0xFF64748B)),
+          ),
+        ],
       ),
     );
   }

@@ -331,4 +331,10 @@ abstract final class PendingStrings {
   static const String retrySucceeded = 'Contribution sent.';
   static const String retryFailed =
       'Still could not send. The capture is still saved on this phone.';
+
+  /// A saved capture exists, but consent has since been withdrawn. Sending it
+  /// now would override that decision, so the retry is refused.
+  static const String consentWithdrawn =
+      'Contributing is turned off, so this saved capture was not sent. Turn it '
+      'on to retry, or discard it.';
 }

@@ -84,6 +84,17 @@ class _HomeScreenState extends State<HomeScreen> {
     final pending = _pending;
     if (pending == null || _pendingBusy) return;
 
+    // A capture saved while consent was granted must not be sent after it was
+    // withdrawn. The card is hidden in that state too; this is the guard behind
+    // that, in case a retry is invoked from somewhere else.
+    final consent = ConsentScope.maybeOf(context);
+    if (consent != null && !consent.isGranted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(PendingStrings.consentWithdrawn)),
+      );
+      return;
+    }
+
     // A code was entered for this capture but secure storage could not produce
     // it. Submitting anonymously would silently drop the link and its points,
     // so refuse the retry and keep the payload.
@@ -178,6 +189,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final scheme = theme.colorScheme;
     final consent = ConsentScope.maybeOf(context);
     final canTurnOff = consent?.isGranted ?? false;
+    // A saved capture was created under a consent grant. Once it is withdrawn,
+    // offering Retry would send it anyway, so the card is not shown at all.
+    final pendingVisible = _pending != null && (consent?.isGranted ?? true);
 
     return Scaffold(
       body: SafeArea(
@@ -258,7 +272,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ],
-                if (_pending != null) ...[
+                if (pendingVisible) ...[
                   const SizedBox(height: 22),
                   _PendingSubmissionCard(
                     busy: _pendingBusy,

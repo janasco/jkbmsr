@@ -300,6 +300,74 @@ void main() {
     expect(loaded.payload, isNot(contains('ABCD-1234')));
   });
 
+  testWidgets('a successful retry of the same capture clears the saved copy',
+      (WidgetTester tester) async {
+    final dir = Directory.systemTemp.createTempSync('contributor-review-clear');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final store = PendingSubmissionStore(
+      supportDirectory: () async => dir,
+      codeStore: InMemoryCodeStore(),
+    );
+    var calls = 0;
+    final uploader = ContributionUploader(
+      client: MockClient((_) async {
+        calls++;
+        return calls == 1
+            ? http.Response('{"error":"boom"}', 500)
+            : http.Response('{"id":"c_sent_after_retry"}', 201);
+      }),
+    );
+
+    await _pumpReview(tester, uploader: uploader, pendingStore: store);
+    await _tapAndSettleWithIo(
+      tester,
+      find.widgetWithText(FilledButton, ReviewStrings.submit),
+    );
+    expect(await tester.runAsync(() => store.load()), isNotNull);
+
+    await _tapAndSettleWithIo(
+      tester,
+      find.widgetWithText(FilledButton, ReviewStrings.submit),
+    );
+
+    // The server now has this capture; a stale local copy would put the card
+    // back on Home and re-post older bytes under the same contribution id.
+    expect(await tester.runAsync(() => store.load()), isNull);
+  });
+
+  testWidgets('Discard clears the saved copy for this capture',
+      (WidgetTester tester) async {
+    final dir =
+        Directory.systemTemp.createTempSync('contributor-review-discard-pending');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final codes = InMemoryCodeStore();
+    final store = PendingSubmissionStore(
+      supportDirectory: () async => dir,
+      codeStore: codes,
+    );
+    final expected = sampleContribution()
+        .withSerial('2021602096', include: false)
+        .encode(selection: ContributionSelection.defaults());
+    // Real file I/O must run outside the widget test's fake clock.
+    await tester.runAsync(
+      () => store.save(payload: expected, accountCode: 'CODE-A'),
+    );
+    expect(await tester.runAsync(() => store.load()), isNotNull);
+
+    await _pumpReview(tester, pendingStore: store);
+    await _tapAndSettleWithIo(
+      tester,
+      find.widgetWithText(TextButton, ReviewStrings.discard),
+    );
+
+    expect(await tester.runAsync(() => store.load()), isNull);
+    expect(codes.value, isNull);
+  });
+
   testWidgets('a 400 is not saved, because a retry cannot fix it',
       (WidgetTester tester) async {
     final dir = Directory.systemTemp.createTempSync('contributor-review-400');

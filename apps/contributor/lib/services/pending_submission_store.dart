@@ -138,6 +138,12 @@ class PendingSubmissionStore {
   /// Saves [payload] as the single pending submission and replaces any earlier
   /// one. [accountCode] is written to secure storage only; it is never part of
   /// the payload file.
+  ///
+  /// Both files are written to temporary names first and renamed into place,
+  /// with the metadata last. A kill can therefore leave a new payload beside the
+  /// previous metadata; [load] detects that with the payload fingerprint and
+  /// reports nothing, rather than attaching the old capture's code and date to
+  /// new bytes. A payload with no metadata at all is likewise incomplete.
   Future<PendingSaveResult> save({
     required String payload,
     String? accountCode,
@@ -146,28 +152,44 @@ class PendingSubmissionStore {
     final dir = await _directory();
     final payloadFile = File('${dir.path}/$payloadFileName');
     final metaFile = File('${dir.path}/$metaFileName');
+    final payloadTemp = File('${dir.path}/$payloadFileName.tmp');
+    final metaTemp = File('${dir.path}/$metaFileName.tmp');
     final replaced = await payloadFile.exists() || await metaFile.exists();
 
     await dir.create(recursive: true);
-    // The exact string, UTF-8 encoded by writeAsString, so the file is the
-    // document the uploader would put on the wire.
-    await payloadFile.writeAsString(payload, flush: true);
 
     final code = accountCode?.trim();
     final hadCode = code != null && code.isNotEmpty;
     final createdAtUtc = (createdAt ?? DateTime.now()).toUtc();
-    await metaFile.writeAsString(
+    Object? decoded;
+    try {
+      decoded = jsonDecode(payload);
+    } catch (_) {
+      decoded = null;
+    }
+    final contributionId =
+        decoded is Map<String, dynamic> ? decoded['contributionId'] : null;
+
+    // The exact string, UTF-8 encoded by writeAsString, so the file is the
+    // document the uploader would put on the wire.
+    await payloadTemp.writeAsString(payload, flush: true);
+    await metaTemp.writeAsString(
       jsonEncode(<String, Object>{
         'schemaVersion': 1,
         'createdAt': createdAtUtc.toIso8601String(),
         'hadAccountCode': hadCode,
+        if (contributionId is String) 'contributionId': contributionId,
+        'payloadFingerprint': _fingerprint(payload),
       }),
       flush: true,
     );
 
-    // Written last: if this fails, the payload is still there and the metadata
-    // says a code was expected, so a retry reports the missing code rather than
-    // submitting anonymously.
+    // Rename payload first, metadata last. If the process dies between the two
+    // renames, the fingerprint in the old metadata cannot match the new payload
+    // and load() returns null instead of pairing them.
+    await payloadTemp.rename(payloadFile.path);
+    await metaTemp.rename(metaFile.path);
+
     if (hadCode) {
       await _codeStore.write(code);
     } else {
@@ -194,10 +216,23 @@ class PendingSubmissionStore {
 
       final payload = await payloadFile.readAsString();
       // Validate that this really is a JSON document before offering a retry.
-      jsonDecode(payload);
+      final decodedPayload = jsonDecode(payload);
+      if (decodedPayload is! Map<String, dynamic>) return null;
 
       final decodedMeta = jsonDecode(await metaFile.readAsString());
       if (decodedMeta is! Map<String, dynamic>) return null;
+
+      // A payload and a metadata file that were not written together are not a
+      // capture: never pair new bytes with the previous capture's code or date.
+      final fingerprint = decodedMeta['payloadFingerprint'];
+      if (fingerprint is String && fingerprint != _fingerprint(payload)) {
+        return null;
+      }
+      final metaId = decodedMeta['contributionId'];
+      if (metaId is String && decodedPayload['contributionId'] != metaId) {
+        return null;
+      }
+
       final createdRaw = decodedMeta['createdAt'];
       final createdAt =
           createdRaw is String ? DateTime.tryParse(createdRaw) : null;
@@ -227,6 +262,26 @@ class PendingSubmissionStore {
     }
   }
 
+  /// Removes the saved capture only when it is the one with [contributionId].
+  ///
+  /// Used after a successful submit and by the review screen's Discard action:
+  /// a sent or abandoned capture must not keep offering itself for a retry, but
+  /// a *different* capture that is waiting must be left alone. Best effort: a
+  /// cleanup failure must never turn a successful submit into an error.
+  Future<void> discardIfContributionId(String contributionId) async {
+    try {
+      final pending = await load();
+      if (pending == null) return;
+      final decoded = jsonDecode(pending.payload);
+      if (decoded is Map<String, dynamic> &&
+          decoded['contributionId'] == contributionId) {
+        await discard();
+      }
+    } catch (_) {
+      // Cleanup is best effort; the capture's fate was already decided.
+    }
+  }
+
   /// Removes the saved payload, its metadata, and the stored code.
   Future<void> discard() async {
     try {
@@ -246,4 +301,18 @@ class PendingSubmissionStore {
 
   Future<Directory> _directory() async =>
       Directory('${(await _supportDirectory()).path}/$directoryName');
+
+  /// Stable, dependency-free FNV-1a (32-bit) over the UTF-8 payload.
+  ///
+  /// This is a pairing check between two local files, not a security primitive:
+  /// it exists so a payload written by one save cannot be read beside the
+  /// metadata written by another.
+  static String _fingerprint(String payload) {
+    var hash = 0x811c9dc5;
+    for (final byte in utf8.encode(payload)) {
+      hash ^= byte;
+      hash = (hash * 0x01000193) & 0xFFFFFFFF;
+    }
+    return hash.toRadixString(16).padLeft(8, '0');
+  }
 }

@@ -59,6 +59,8 @@ Map<String, dynamic> _telemetry() => {
 Future<void> _pumpAlerts(
   WidgetTester tester, {
   required List<Map<String, dynamic>> devices,
+  Map<String, dynamic>? config,
+  Map<String, dynamic>? telemetry,
 }) async {
   tester.view.physicalSize = const Size(1000, 1400);
   tester.view.devicePixelRatio = 1.0;
@@ -75,8 +77,14 @@ Future<void> _pumpAlerts(
       if (path.endsWith('/dashboard/devices')) {
         return _json({'devices': devices}, 200);
       }
+      if (path.endsWith('/config')) {
+        return _json({'config': config ?? <String, dynamic>{}}, 200);
+      }
       if (path.contains('/dashboard/devices/')) {
-        return _json({'device': _device(), 'telemetry': _telemetry()}, 200);
+        return _json(
+          {'device': _device(), 'telemetry': telemetry ?? _telemetry()},
+          200,
+        );
       }
       return _json({}, 200);
     }),
@@ -101,6 +109,31 @@ void main() {
     expect(find.textContaining('spread 55 mV'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 6)); // drain dedupe/toast timers
+  });
+
+  testWidgets('a tightened configured cell-delta limit is what the card uses',
+      (tester) async {
+    final telemetry = Map<String, dynamic>.of(_telemetry());
+    telemetry['cells'] = [
+      {'cell': 1, 'voltage': 3.300},
+      {'cell': 2, 'voltage': 3.325},
+      {'cell': 3, 'voltage': 3.300},
+      {'cell': 4, 'voltage': 3.300},
+    ];
+
+    await _pumpAlerts(
+      tester,
+      devices: [_device()],
+      telemetry: telemetry,
+      config: const {'maxCellDeltaV': 0.02},
+    );
+
+    // 25 mV is under the app's old 30 mV fallback but over the gateway's
+    // configured 20 mV, which is where the server raises its warning.
+    expect(find.text('Cell 2 is 25 mV above cell 1'), findsOneWidget);
+    expect(find.textContaining('limit is 20 mV'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 6));
   });
 
   testWidgets('with no gateways the card says it cannot decide',

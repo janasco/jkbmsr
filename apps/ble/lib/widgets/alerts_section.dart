@@ -11,7 +11,22 @@ class AlertsSection extends StatelessWidget {
   final BmsStatus status;
   final bool isConnected;
 
-  const AlertsSection({super.key, required this.status, required this.isConnected});
+  /// Whether the cell-count comparison actually ran.
+  ///
+  /// `cellCountMismatch` is only evaluated once both the telemetry frame's cell
+  /// count and the configured count from the settings frame are known. Until
+  /// then the flag is false because it was never computed, and an all-clear
+  /// that called the cell count "normal" would claim a check that did not run.
+  /// Null falls back to the one signal carried on the status itself: a reported
+  /// enabled-cell count means the frame side was available.
+  final bool? cellCountEvaluated;
+
+  const AlertsSection({
+    super.key,
+    required this.status,
+    required this.isConnected,
+    this.cellCountEvaluated,
+  });
 
   static const _critical = Color(0xFFEF4444);
   static const _warning = Color(0xFFF59E0B);
@@ -43,6 +58,8 @@ class AlertsSection extends StatelessWidget {
     final textPrimary = isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
 
     final active = _defs.where((d) => d.$1(status.alarms)).toList();
+    final cellCountWasChecked =
+        cellCountEvaluated ?? status.enabledCellCount > 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -99,8 +116,13 @@ class AlertsSection extends StatelessWidget {
             borderColor: borderColor,
             color: _ok,
             icon: Icons.verified_rounded,
-            title: 'Wire resistance and cell count look normal',
-            subtitle: 'Other BMS alarms are not decoded by this app yet.',
+            title: cellCountWasChecked
+                ? 'Wire resistance and cell count look normal'
+                : 'Wire resistance looks normal',
+            subtitle: cellCountWasChecked
+                ? 'Other BMS alarms are not decoded by this app yet.'
+                : 'Cell count has not been read yet. Other BMS alarms are not '
+                    'decoded by this app yet.',
           )
         else
           for (int i = 0; i < active.length; i++) ...[

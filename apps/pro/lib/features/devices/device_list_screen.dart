@@ -10,6 +10,7 @@ import '../../services/device_groups_service.dart';
 import '../../models/device.dart';
 import '../../models/alert.dart';
 import '../../models/telemetry_history_point.dart';
+import '../../utils/backend_time.dart';
 import '../../utils/device_id.dart';
 import '../../utils/error_messages.dart';
 import '../../utils/haptics.dart';
@@ -55,7 +56,8 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   String? _alertsError;
   String _alertPeriod = 'today'; // 'today' | 'week' | 'month'
 
-  static const _alertsErrorCopy = 'Alerts could not be loaded. Pull to refresh.';
+  static const _alertsErrorCopy =
+      'Alerts could not be loaded. Pull to refresh.';
 
   // Decorative Current/Power wave behind each gateway card — keyed by device
   // id, filled in as each device's history call resolves (see
@@ -125,10 +127,9 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   int get _activeAlertsCount => _alerts.where((a) => !a.isResolved).length;
 
   DateTime? _parseAlertTime(String createdAt) {
-    return DateTime.tryParse(createdAt.contains('T')
-            ? createdAt
-            : '${createdAt.replaceFirst(' ', 'T')}Z')
-        ?.toLocal();
+    // Raw UTC first (the contract); the helper's relative fallback only
+    // rescues cached payloads written while the API sent prose.
+    return parseBackendTime(createdAt)?.toLocal();
   }
 
   Duration _alertPeriodDuration() {
@@ -295,7 +296,8 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
               children: [
                 for (final device in _devices)
                   CheckboxListTile(
-                    title: Text(device.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    title: Text(device.name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
                     value: selected.contains(device.id),
                     onChanged: (checked) {
                       setDialogState(() {
@@ -343,7 +345,8 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
         _groups = _groupsService.groups;
         // The edited (or deleted) group may no longer exist — drop the
         // filter rather than showing a stale empty list.
-        if (_selectedGroupId != null && _groupsService.getGroup(_selectedGroupId!) == null) {
+        if (_selectedGroupId != null &&
+            _groupsService.getGroup(_selectedGroupId!) == null) {
           _selectedGroupId = null;
         }
       });
@@ -631,7 +634,9 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                                         ),
                                       const SizedBox(
                                           height: JKBMSRTokens.space4),
-                                      _CardPlanPill(device: device, plan: _subscriptions[device.id]),
+                                      _CardPlanPill(
+                                          device: device,
+                                          plan: _subscriptions[device.id]),
                                     ],
                                   ),
                                 ),
@@ -809,7 +814,9 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                   ),
                   SizedBox(width: JKBMSRTokens.space12),
                   JKBMSRSkeleton(
-                      width: 56, height: 14, borderRadius: JKBMSRTokens.radius4),
+                      width: 56,
+                      height: 14,
+                      borderRadius: JKBMSRTokens.radius4),
                 ],
               ),
               const SizedBox(height: JKBMSRTokens.space8),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -133,8 +134,19 @@ class _ReviewScreenState extends State<ReviewScreen> {
     // Capture the exact document being sent. A later edit to the review fields
     // must not change what a retry would upload.
     final payload = _payload;
+    final contributionId = _effective.contributionId;
     final result = await _uploader.submit(payload, accountCode: _accountCode);
     if (!mounted) return;
+
+    // If this same capture had been saved by an earlier retryable failure, the
+    // server now has it. Leaving the saved copy behind would show a stale "1
+    // capture waiting" on Home and let Retry re-post older bytes (possibly
+    // undoing a later privacy choice) under the same contribution id.
+    if (result.isSuccess) {
+      // Cleanup is local and best effort: it must not delay the success screen,
+      // and a storage failure must not turn a sent capture into an error.
+      unawaited(_pendingStore.discardIfContributionId(contributionId));
+    }
 
     final failure = result.failure;
     var savedForRetry = false;
@@ -171,6 +183,23 @@ class _ReviewScreenState extends State<ReviewScreen> {
       }
     });
     if (receipt != null) widget.onSubmitted?.call(receipt);
+  }
+
+  /// Discards this capture and any saved copy of it, then leaves the screen.
+  ///
+  /// The saved copy is keyed by contribution id, so a different capture that is
+  /// waiting on Home is left untouched. Cleanup is best effort: leaving the
+  /// review screen must not be blocked by a storage failure.
+  Future<void> _onDiscardPressed() async {
+    if (_busy != _BusyAction.none) return;
+    try {
+      await _pendingStore.discardIfContributionId(_effective.contributionId);
+    } catch (_) {
+      // The user chose to discard; a failed cleanup is not a reason to trap
+      // them on this screen.
+    }
+    if (!mounted) return;
+    Navigator.of(context).maybePop();
   }
 
   /// The offline fallback: write the same payload to a file and share it.
@@ -350,7 +379,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 const SizedBox(height: 8),
               ],
               TextButton(
-                onPressed: () => Navigator.of(context).maybePop(),
+                onPressed: _busy == _BusyAction.none ? _onDiscardPressed : null,
                 child: const Text(ReviewStrings.discard),
               ),
             ],

@@ -195,6 +195,43 @@ void main() {
     expect(store.codeStore.value, isNull);
   });
 
+  testWidgets('a saved capture is not offered after consent is withdrawn',
+      (WidgetTester tester) async {
+    final controller = ConsentController(store: InMemoryConsentStore());
+    await controller.decide(ConsentDecision.declined);
+
+    final store = FakePendingSubmissionStore();
+    store.seed(payload: _savedPayload, accountCode: 'CODE-1');
+
+    var calls = 0;
+    final uploader = ContributionUploader(
+      client: MockClient((_) async {
+        calls++;
+        return http.Response('{"id":"c_should_not_send"}', 201);
+      }),
+    );
+
+    await tester.pumpWidget(
+      _host(
+        ConsentScope(
+          controller: controller,
+          child: HomeScreen(
+            coverageService: _respondingWith(200, jsonEncode(_summary)),
+            pendingStore: store,
+            uploader: uploader,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The capture was saved under a grant that has since been withdrawn, so
+    // neither the card nor the Retry action is offered, and nothing is posted.
+    expect(find.text(PendingStrings.cardTitle), findsNothing);
+    expect(find.text(PendingStrings.retry), findsNothing);
+    expect(calls, 0);
+  });
+
   testWidgets('a failed retry keeps the saved capture on Home',
       (WidgetTester tester) async {
     final store = FakePendingSubmissionStore();

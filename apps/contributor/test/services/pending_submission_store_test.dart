@@ -102,6 +102,33 @@ void main() {
     );
   });
 
+  test('a payload replaced without its metadata is not paired with it',
+      () async {
+    await store().save(
+      payload: payload,
+      accountCode: 'CODE-A',
+      createdAt: DateTime.utc(2026, 12, 4, 9, 30),
+    );
+
+    // Simulate a kill after the payload was renamed into place but before the
+    // metadata was: new bytes, the previous capture's code and date.
+    final payloadFile = File(
+      '${support.path}/${PendingSubmissionStore.directoryName}/'
+      '${PendingSubmissionStore.payloadFileName}',
+    );
+    await payloadFile.writeAsString(
+      '{"schemaVersion":"1","contributionId":"c_replaced",'
+      '"bms":{"modelName":"different"}}',
+      flush: true,
+    );
+
+    expect(
+      await store().load(),
+      isNull,
+      reason: 'new payload bytes must never inherit the old capture\'s code',
+    );
+  });
+
   test('nothing saved reads as null, not an error', () async {
     expect(await store().load(), isNull);
   });

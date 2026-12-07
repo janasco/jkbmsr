@@ -123,6 +123,21 @@ class BleBmsService {
 
   String? _connectedDeviceId;
 
+  /// Watches the connected device's own link state.
+  ///
+  /// Without this, a pack that sleeps, leaves range or loses Bluetooth leaves
+  /// [_connectedDeviceId] set, so the header keeps saying ON and the dashboard
+  /// paints the last readings as live. Subscribed on connect and cancelled on
+  /// disconnect/reconnect so a stale device's events cannot tear down a newer
+  /// connection.
+  StreamSubscription<bool>? _connectionSubscription;
+
+  /// Why the last [connectDevice] call failed, or null when it succeeded (or
+  /// has not run). The Devices screen shows this after a timeout, where the
+  /// owner otherwise stayed on the same screen with no explanation.
+  String? _lastConnectionError;
+  String? get lastConnectionError => _lastConnectionError;
+
   /// Id of the connected device, or null. The UI only ever needed the id (the
   /// name and RSSI are tracked separately), so the plugin object no longer
   /// leaves this file.
@@ -488,11 +503,23 @@ class BleBmsService {
   }
 
   Future<bool> connectDevice(String deviceId) async {
+    _lastConnectionError = null;
+    // A different pack replaces the current one. Leaving the old GATT link open
+    // would keep two connections alive and let its late events reach this
+    // session, so close it explicitly before opening the new one.
+    if (_connectedDeviceId != null && _connectedDeviceId != deviceId) {
+      await disconnect();
+    }
+    // Any reconnect replaces the listener too: a subscription to a previous
+    // device must not be able to tear down the connection being made now.
+    await _connectionSubscription?.cancel();
+    _connectionSubscription = null;
     try {
       _addLog("Connecting to Bluetooth device: $deviceId...");
 
       await UniversalBle.connect(deviceId, timeout: const Duration(seconds: 12));
       _connectedDeviceId = deviceId;
+      _subscribeToConnectionState(deviceId);
       final deviceName = _deviceNames[deviceId] ?? '';
       _connectedBrand = BmsProtocolHelper.detectBrandFromName(deviceName);
       _addLog("Connected to ${deviceName.isEmpty ? deviceId : deviceName}!");
@@ -565,10 +592,28 @@ class BleBmsService {
 
       return true;
     } catch (e) {
+      _lastConnectionError = e.toString();
       _addLog("Connection failed: $e");
-      disconnect();
+      await disconnect();
       return false;
     }
+  }
+
+  /// Starts observing the connected device's own link state.
+  ///
+  /// A false event is the peripheral closing the link (sleep, out of range,
+  /// Bluetooth off, or the pack dropping the connection). The same teardown
+  /// [disconnect] performs runs so no screen keeps showing a stale ON header or
+  /// the last readings as live.
+  void _subscribeToConnectionState(String deviceId) {
+    _connectionSubscription?.cancel();
+    _connectionSubscription = UniversalBle.connectionStream(deviceId).listen(
+      (connected) {
+        if (connected) return;
+        _addLog("BMS link lost; clearing live readings.");
+        _teardownConnection();
+      },
+    );
   }
 
   /// Binds the notify + write characteristics for [brand] from the already-
@@ -1604,30 +1649,53 @@ class BleBmsService {
     }
   }
 
-  void disconnect() async {
-    _pollTimer?.cancel();
-    _probeTimer?.cancel();
-    _jkHandshakeTimer?.cancel();
-    _jkStreamWatchdog?.cancel();
-    _probeCandidates = null;
-    _notifySubscription?.cancel();
+  Future<void> disconnect() async {
     final deviceId = _connectedDeviceId;
     final notifyService = _notifyServiceUuid;
     final notifyCharacteristic = _notifyCharacteristicUuid;
+
+    // Cancel before asking the radio to disconnect: the platform answers with
+    // its own false event and the listener must not re-enter this teardown.
+    await _connectionSubscription?.cancel();
+    _connectionSubscription = null;
+
     if (deviceId != null && notifyService != null && notifyCharacteristic != null) {
       try {
         await UniversalBle.unsubscribe(deviceId, notifyService, notifyCharacteristic);
       } catch (_) {}
     }
-    _notifyServiceUuid = null;
-    _notifyCharacteristicUuid = null;
-    _writeServiceUuid = null;
-    _writeCharacteristicUuid = null;
     if (deviceId != null) {
       try {
         await UniversalBle.disconnect(deviceId);
       } catch (_) {}
     }
+    _teardownConnection();
+    _addLog("Disconnected from BMS hardware.");
+  }
+
+  /// Clears every piece of per-connection state.
+  ///
+  /// Shared by [disconnect] (owner-initiated) and the remote link-lost path
+  /// (the pack slept, left range, or lost Bluetooth) so the two cannot drift
+  /// into different definitions of "not connected".
+  void _teardownConnection() {
+    _connectionSubscription?.cancel();
+    _connectionSubscription = null;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _probeTimer?.cancel();
+    _probeTimer = null;
+    _jkHandshakeTimer?.cancel();
+    _jkHandshakeTimer = null;
+    _jkStreamWatchdog?.cancel();
+    _jkStreamWatchdog = null;
+    _probeCandidates = null;
+    _notifySubscription?.cancel();
+    _notifySubscription = null;
+    _notifyServiceUuid = null;
+    _notifyCharacteristicUuid = null;
+    _writeServiceUuid = null;
+    _writeCharacteristicUuid = null;
     _connectedDeviceId = null;
     _services = const [];
     _connectedBrand = BmsBrand.unknown;
@@ -1638,7 +1706,6 @@ class BleBmsService {
     _deviceInfoController.add(null);
     _currentLogbook = null;
     _logbookController.add(null);
-    _addLog("Disconnected from BMS hardware.");
 
     _currentStatus = BmsStatus(
       brand: BmsBrand.unknown,

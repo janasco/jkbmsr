@@ -33,6 +33,7 @@ class _TelemetryHistoryScreenState extends State<TelemetryHistoryScreen> {
   int _selectedDays = 30;
   List<CloudHistoryPoint> _points = [];
   bool _downsampled = false;
+  bool _truncated = false;
   bool _fromCache = false;
   DateTime? _cachedAt;
   bool _cloudServiceRequired = false;
@@ -75,6 +76,7 @@ class _TelemetryHistoryScreenState extends State<TelemetryHistoryScreen> {
       setState(() {
         _points = result.points;
         _downsampled = result.downsampled;
+        _truncated = result.truncated;
         _fromCache = result.fromCache;
         _cachedAt = result.cachedAt;
         _cloudServiceRequired = false;
@@ -94,6 +96,7 @@ class _TelemetryHistoryScreenState extends State<TelemetryHistoryScreen> {
         // instead of a chart labelled with a range it does not cover.
         _points = [];
         _downsampled = false;
+        _truncated = false;
         _fromCache = false;
         _cachedAt = null;
       });
@@ -268,7 +271,9 @@ class _TelemetryHistoryScreenState extends State<TelemetryHistoryScreen> {
               ),
             ] else ...[
               JKBMSRSegmentedControl<int>(
-                options: const {7: '7d', 30: '30d', 90: '90d', 365: '365d'},
+                // Hourly rollups are retained for 180 days; offering 365
+                // promised a year the backend can never supply.
+                options: const {7: '7d', 30: '30d', 90: '90d', 180: '180d'},
                 selectedValue: _selectedDays,
                 onSelected: (days) {
                   setState(() {
@@ -285,7 +290,7 @@ class _TelemetryHistoryScreenState extends State<TelemetryHistoryScreen> {
                   borderRadius: BorderRadius.circular(JKBMSRTokens.radius8),
                 ),
                 child: Text(
-                  'Historical data is retained for 365 days. Anything older is deleted automatically. '
+                  'Hourly history is retained for 180 days. Anything older is deleted automatically. '
                   'Export a CSV backup anytime using the button below.',
                   style: JKBMSRTypography.bodySecondary,
                 ),
@@ -312,6 +317,15 @@ class _TelemetryHistoryScreenState extends State<TelemetryHistoryScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: JKBMSRTokens.space8),
                     child: Text('Showing averaged trend for readability', style: JKBMSRTypography.label),
+                  ),
+                if (_truncated)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: JKBMSRTokens.space8),
+                    child: Text(
+                      'This range has more hours than the chart can show; the '
+                      'oldest part is omitted rather than the newest.',
+                      style: JKBMSRTypography.label,
+                    ),
                   ),
                 // KPI strip: latest values as compact tiles, mirroring the
                 // web TelemetryHistoryPanel. Read-only summary of _points —
@@ -368,13 +382,36 @@ class _LatestKpiStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final current = _latest((p) => p.current);
     final power = _latest((p) => p.power);
-    return JKBMSRKpiStrip(
-      tiles: [
-        JKBMSRKpiTileData(
-          label: 'Voltage',
-          value: _fmt(_latest((p) => p.voltage), 1, 'V'),
-          sublabel: 'pack',
-        ),
+    // The strip summarises the newest bucket actually plotted, so name its
+    // time. "Latest" with no date let a truncated 30-day window call a point
+    // nine days old the latest reading.
+    final newest = points.isEmpty ? null : points.last.timestamp;
+    final newestLocal = DateTime.tryParse(newest ?? '')?.toLocal();
+    final newestLabel = newestLocal == null
+        ? null
+        : '${newestLocal.year}-${newestLocal.month.toString().padLeft(2, '0')}-'
+            '${newestLocal.day.toString().padLeft(2, '0')} '
+            '${newestLocal.hour.toString().padLeft(2, '0')}:'
+            '${newestLocal.minute.toString().padLeft(2, '0')}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (newestLabel != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: JKBMSRTokens.space8),
+            child: Text(
+              'Newest reading · $newestLabel',
+              style: JKBMSRTypography.label,
+            ),
+          ),
+        JKBMSRKpiStrip(
+          tiles: [
+            JKBMSRKpiTileData(
+              label: 'Voltage',
+              value: _fmt(_latest((p) => p.voltage), 1, 'V'),
+              sublabel: 'pack',
+            ),
         JKBMSRKpiTileData(
           label: 'Current',
           value: _fmt(current, 1, 'A'),
@@ -419,6 +456,8 @@ class _LatestKpiStrip extends StatelessWidget {
           value: _fmt(_latest((p) => p.temperature2), 1, '°'),
           sublabel: 'sensor',
           valueColor: context.colors.signal,
+        ),
+          ],
         ),
       ],
     );

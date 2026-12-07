@@ -123,13 +123,20 @@ void main() {
       expect(withheld, isNot(contains('32303231363032303936')));
 
       // The bytes are zeroed, not merely renamed, and only the device-info frame
-      // is touched: the serial occupies bytes 86..97 inclusive.
+      // is touched: the serial occupies bytes 86..96 inclusive, exactly what the
+      // parser reads. Byte 97 belongs to the next field.
       final frames = ((jsonDecode(withheld) as Map<String, dynamic>)['rawFrames']
               as List)
           .cast<Map<String, dynamic>>();
       final device =
           frames.firstWhere((f) => f['frameType'] == 'deviceInfo');
-      expect((device['hex'] as String).substring(86 * 2, 98 * 2), '0' * 24);
+      final redactedHex = device['hex'] as String;
+      expect(redactedHex.substring(86 * 2, 97 * 2), '0' * 22);
+      expect(
+        redactedHex.substring(97 * 2, 98 * 2),
+        devInfo24sHex.substring(97 * 2, 98 * 2),
+        reason: 'byte 97 is the next field and must not be wiped',
+      );
       final cell = frames.firstWhere((f) => f['frameType'] == 'cellInfo');
       expect(cell['hex'], cellInfo24sHex);
 
@@ -280,6 +287,57 @@ void main() {
       expect(c.rawFrames.last.tOffsetMs, 249);
       expect(c.rawFrames.first.tOffsetMs, 50);
     });
+  });
+
+  test('the serial scrub matches the parser range and keeps byte 97', () {
+    final deviceInfo = deviceInfo24s();
+    expect(deviceInfo.serialNumber, '2021602096');
+
+    Contribution capture({required bool includeSerial}) =>
+        Contribution.fromCapture(
+          app: const AppProvenance(
+              version: '0.1.0+1', platform: 'android', osVersion: '34'),
+          remoteId: 'AA:BB:CC:11:22:33',
+          advertisedName: 'JK_B2A24S15P',
+          rssi: -63,
+          serviceUuids: const [],
+          deviceInfo: deviceInfo,
+          is32s: false,
+          samples: const [],
+          rawFrames: [
+            RawFrame(
+              dir: 'rx',
+              tOffsetMs: 0,
+              hex: devInfo24sHex,
+              frameType: 'deviceInfo',
+            ),
+          ],
+          includeSerial: includeSerial,
+          contributionId: 'c_01926f6a-1c00-7000-8000-000000000009',
+          capturedAt: DateTime.utc(2026, 10, 14),
+        );
+
+    final withheld = capture(includeSerial: false);
+    final encoded = (jsonDecode(withheld.encode())['rawFrames'] as List)
+        .cast<Map<String, dynamic>>()
+        .single;
+    final redacted = (encoded['hex'] as String)
+        .replaceAll(' ', '')
+        .toLowerCase();
+    final original = devInfo24sHex.toLowerCase();
+
+    // Exactly the bytes the parser reads are zeroed: the exclusive end is 97.
+    expect(redacted.substring(86 * 2, 97 * 2), '0' * 22);
+    expect(
+      redacted.substring(97 * 2, 98 * 2),
+      original.substring(97 * 2, 98 * 2),
+      reason: 'byte 97 is the first byte of the next field',
+    );
+
+    // The opt-in hash is the full value the parser read, not a shortened copy.
+    final shared = capture(includeSerial: true);
+    expect(shared.bms.serialHash, deviceInfo.serialNumber);
+    expect(shared.bms.serialHash, '2021602096');
   });
 
   test('a redacted frame still passes the frame checksum', () {

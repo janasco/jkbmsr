@@ -22,6 +22,7 @@ import 'package:jkbmsr_ble/screens/control_screen.dart';
 import 'package:jkbmsr_ble/screens/controls_screen.dart';
 import 'package:jkbmsr_ble/screens/settings_screen.dart';
 import 'package:jkbmsr_ble/services/ble_service.dart';
+import 'package:jkbmsr_ble/services/security_service.dart';
 import 'package:jkbmsr_ble/widgets/auth_pin_dialog.dart';
 
 import 'support/fake_universal_ble.dart';
@@ -61,8 +62,15 @@ void main() {
   setUp(() {
     installFakeUniversalBle();
     BleBmsService().debugResetConnectionState();
+    // Widget tests have no sqflite database, so a real read would now be a
+    // *read failure* (which correctly fails closed). These tests are about the
+    // gate's scope, not the storage, so present the first-run empty store.
+    SecurityService().debugPinReader = () async => null;
   });
-  tearDown(() => BleBmsService().debugResetConnectionState());
+  tearDown(() {
+    BleBmsService().debugResetConnectionState();
+    SecurityService().debugPinReader = null;
+  });
 
   group('no BMS connected — nothing to authorise, so no PIN anywhere', () {
     testWidgets(

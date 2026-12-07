@@ -10,12 +10,18 @@ class AuthPinDialog extends StatefulWidget {
   final ValueChanged<String> onVerified;
   final VoidCallback onDismiss;
 
+  /// Optional explanation for a refusal, read after [onVerifyPin] returns
+  /// false. A wrong PIN and an unreadable PIN store both refuse, but only the
+  /// second can tell the owner to try again rather than re-enter the code.
+  final String? Function()? failureMessage;
+
   const AuthPinDialog({
     super.key,
     required this.target,
     required this.onVerifyPin,
     required this.onVerified,
     required this.onDismiss,
+    this.failureMessage,
   });
 
   /// Human-readable heading for the operation being authorised. This is a
@@ -80,7 +86,7 @@ class _AuthPinDialogState extends State<AuthPinDialog>
     } else {
       setState(() {
         _verifying = false;
-        _errorMessage = 'Incorrect PIN. Try again.';
+        _errorMessage = widget.failureMessage?.call() ?? 'Incorrect PIN. Try again.';
       });
       _shake();
     }

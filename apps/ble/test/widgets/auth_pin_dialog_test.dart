@@ -53,4 +53,42 @@ void main() {
 
     expect(find.textContaining('Local control PIN, not an account'), findsOneWidget);
   });
+
+  testWidgets('a refusal can explain an unreadable PIN store', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => AuthPinDialog(
+                  target: 'CONTROL',
+                  onVerifyPin: (_) async => false,
+                  failureMessage: () =>
+                      'The saved control PIN could not be read, so controls stay locked.',
+                  onVerified: (_) {},
+                  onDismiss: () {},
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    await tester.enterText(find.byType(TextField), '1234');
+    await tester.tap(find.text('UNLOCK'));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(find.textContaining('could not be read'), findsOneWidget);
+    expect(find.text('Incorrect PIN. Try again.'), findsNothing,
+        reason: 'a storage failure is not a wrong PIN');
+  });
 }

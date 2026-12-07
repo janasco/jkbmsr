@@ -27,9 +27,25 @@ class AlertsScreen extends StatefulWidget {
   State<AlertsScreen> createState() => _AlertsScreenState();
 }
 
-class _AlertsScreenState extends State<AlertsScreen> {
+class _AlertsScreenState extends State<AlertsScreen>
+    with WidgetsBindingObserver {
   final APIClient _apiClient = APIClient();
   static const int _pageSize = 20;
+
+  // The tab is permanent, so initState-only loading let it keep saying "all
+  // systems normal" while an alarm fired. Re-read on re-selection, on resume,
+  // and on a modest poll while the Active tab is visible.
+  static const Duration _activeRefreshInterval = Duration(seconds: 60);
+  static const Duration _allClearFreshness = Duration(minutes: 5);
+  Timer? _refreshTimer;
+  bool _appActive = true;
+  DateTime? _lastAlertsLoadedAt;
+
+  bool get _allClearConfirmed {
+    final loadedAt = _lastAlertsLoadedAt;
+    if (loadedAt == null) return false;
+    return DateTime.now().difference(loadedAt) <= _allClearFreshness;
+  }
 
   int _selectedTab = 0; // 0 = Active, 1 = Event log
   DateTime? _selectedDate;
@@ -72,34 +88,62 @@ class _AlertsScreenState extends State<AlertsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadActiveAlerts();
     unawaited(_loadPackCheck());
+    _refreshTimer = Timer.periodic(_activeRefreshInterval, (_) {
+      if (_appActive && _selectedTab == 0) {
+        unawaited(_loadActiveAlerts(silent: true));
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appActive = state == AppLifecycleState.resumed;
+    if (_appActive && _selectedTab == 0) {
+      // A phone that was in a pocket for an hour must not show the alarms it
+      // had when it was last looked at.
+      unawaited(_loadActiveAlerts(silent: true));
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _refreshTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadActiveAlerts() async {
+  Future<void> _loadActiveAlerts({bool silent = false}) async {
+    if (silent && _isLoading) return;
     setState(() {
-      _isLoading = true;
+      // A silent refresh keeps the current list visible; the explicit path
+      // shows its skeleton so a pull-to-refresh still reads as work.
+      if (!silent) _isLoading = true;
       _error = null;
     });
 
     try {
       final result = await _apiClient.getAlerts(status: 'active', limit: 50);
+      if (!mounted) return;
       setState(() {
         _activeAlerts = result.alerts;
         _isLoading = false;
+        _lastAlertsLoadedAt = DateTime.now();
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = friendlyErrorMessage(e);
         _isLoading = false;
+        // The list may still be the last known one, but an "all systems
+        // normal" claim needs a successful read, not a remembered one.
+        _lastAlertsLoadedAt = null;
       });
-      JKBMSRToast.show(context, _error ?? 'Failed to load alerts', isError: true);
+      JKBMSRToast.show(context, _error ?? 'Failed to load alerts',
+          isError: true);
     }
   }
 
@@ -124,7 +168,16 @@ class _AlertsScreenState extends State<AlertsScreen> {
             failed++;
             continue;
           }
-          inputs.add(packCheckInputFor(device, telemetry));
+          // Thresholds are best-effort: a config failure must not turn a
+          // readable pack into an unreadable one. The card falls back to its
+          // documented defaults when this returns null.
+          Map<String, dynamic>? config;
+          try {
+            config = await _apiClient.getDeviceConfig(device.id);
+          } catch (_) {
+            config = null;
+          }
+          inputs.add(packCheckInputFor(device, telemetry, config: config));
         } catch (_) {
           failed++;
         }
@@ -164,7 +217,6 @@ class _AlertsScreenState extends State<AlertsScreen> {
     }
   }
 
-
   // Fetches all three sources independently. A failed source becomes a stated
   // gap in the log rather than an empty screen, and a failed gateway only
   // removes that gateway's rows.
@@ -196,8 +248,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
       alerts = result.alerts;
       hasMoreAlerts = result.hasMore;
     } catch (e) {
-      failures.add(
-          'Resolved alerts could not be read: ${friendlyErrorMessage(e)}');
+      failures
+          .add('Resolved alerts could not be read: ${friendlyErrorMessage(e)}');
     }
 
     List<Device>? devices;
@@ -298,8 +350,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
     });
   }
 
-  String _sourceFailure(
-      String label, int failed, int total, String? reason) {
+  String _sourceFailure(String label, int failed, int total, String? reason) {
     final scope = total > 1 ? ' from $failed of $total gateways' : '';
     final detail = reason == null ? '' : ' $reason';
     return '$label could not be read$scope.$detail';
@@ -342,6 +393,11 @@ class _AlertsScreenState extends State<AlertsScreen> {
     if (index == 1 && !_eventLogLoaded) {
       _loadEventLog();
     }
+    if (index == 0) {
+      // Re-selecting the Active tab is an explicit "show me now", including
+      // when it is already the selected tab.
+      unawaited(_loadActiveAlerts(silent: _activeAlerts.isNotEmpty));
+    }
   }
 
   JKBMSRStatus _mapSeverity(String severityStr) {
@@ -368,20 +424,25 @@ class _AlertsScreenState extends State<AlertsScreen> {
     var filtered = _activeAlerts;
 
     if (_severityFilter != 'all') {
-      filtered = filtered.where((a) => a.severity.toLowerCase() == _severityFilter).toList();
+      filtered = filtered
+          .where((a) => a.severity.toLowerCase() == _severityFilter)
+          .toList();
     }
 
     if (_searchQuery.trim().isNotEmpty) {
       final q = _searchQuery.trim().toLowerCase();
       filtered = filtered
-          .where((a) => a.message.toLowerCase().contains(q) || a.deviceName.toLowerCase().contains(q))
+          .where((a) =>
+              a.message.toLowerCase().contains(q) ||
+              a.deviceName.toLowerCase().contains(q))
           .toList();
     }
 
     if (_selectedDate != null) {
       final dateStr =
           "${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}";
-      filtered = filtered.where((alert) => alert.createdAt.contains(dateStr)).toList();
+      filtered =
+          filtered.where((alert) => alert.createdAt.contains(dateStr)).toList();
     }
 
     return filtered;
@@ -457,7 +518,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Clear alarms for $name?'),
-        content: const Text('Mark all active alarms for this gateway as resolved.'),
+        content:
+            const Text('Mark all active alarms for this gateway as resolved.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -586,8 +648,13 @@ class _AlertsScreenState extends State<AlertsScreen> {
     }
   }
 
-  Widget _buildSummaryHeader() {    final criticalCount = _activeAlerts.where((a) => a.severity.toLowerCase() == 'critical').length;
-    final warningCount = _activeAlerts.where((a) => a.severity.toLowerCase() == 'warning').length;
+  Widget _buildSummaryHeader() {
+    final criticalCount = _activeAlerts
+        .where((a) => a.severity.toLowerCase() == 'critical')
+        .length;
+    final warningCount = _activeAlerts
+        .where((a) => a.severity.toLowerCase() == 'warning')
+        .length;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(
@@ -615,13 +682,16 @@ class _AlertsScreenState extends State<AlertsScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _buildSummaryPill('Active Alarms', '${_activeAlerts.length}', context.colors.textPrimary,
+                _buildSummaryPill('Active Alarms', '${_activeAlerts.length}',
+                    context.colors.textPrimary,
                     key: const ValueKey('alerts-summary-active')),
                 Container(width: 1, height: 28, color: context.colors.line),
-                _buildSummaryPill('Critical', '$criticalCount', context.colors.critical,
+                _buildSummaryPill(
+                    'Critical', '$criticalCount', context.colors.critical,
                     key: const ValueKey('alerts-summary-critical')),
                 Container(width: 1, height: 28, color: context.colors.line),
-                _buildSummaryPill('Warnings', '$warningCount', context.colors.warning,
+                _buildSummaryPill(
+                    'Warnings', '$warningCount', context.colors.warning,
                     key: const ValueKey('alerts-summary-warnings')),
               ],
             ),
@@ -681,7 +751,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
     );
   }
 
-  Widget _buildSummaryPill(String label, String value, Color color, {Key? key}) {
+  Widget _buildSummaryPill(String label, String value, Color color,
+      {Key? key}) {
     return Padding(
       key: key,
       // Horizontal breathing room around each pill. The row sits in a
@@ -694,7 +765,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
           const SizedBox(height: JKBMSRTokens.space2),
           Text(
             value,
-            style: JKBMSRTypography.monoTechnical.copyWith(fontSize: 16.0, fontWeight: FontWeight.bold, color: color),
+            style: JKBMSRTypography.monoTechnical.copyWith(
+                fontSize: 16.0, fontWeight: FontWeight.bold, color: color),
           ),
         ],
       ),
@@ -754,7 +826,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
             const SizedBox(width: JKBMSRTokens.space8),
             Text(
               'Acknowledge',
-              style: JKBMSRTypography.body.copyWith(color: context.colors.accent, fontWeight: FontWeight.w600),
+              style: JKBMSRTypography.body.copyWith(
+                  color: context.colors.accent, fontWeight: FontWeight.w600),
             ),
           ],
         ),
@@ -795,7 +868,9 @@ class _AlertsScreenState extends State<AlertsScreen> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: JKBMSRTypography.cardHeading.copyWith(
-                        color: isCritical ? context.colors.critical : context.colors.textPrimary,
+                        color: isCritical
+                            ? context.colors.critical
+                            : context.colors.textPrimary,
                         fontSize: 15.0,
                       ),
                     ),
@@ -831,15 +906,17 @@ class _AlertsScreenState extends State<AlertsScreen> {
                       'ID: #${alert.id}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: JKBMSRTypography.monoTechnical.copyWith(fontSize: 12.0, color: context.colors.textMuted),
+                      style: JKBMSRTypography.monoTechnical.copyWith(
+                          fontSize: 12.0, color: context.colors.textMuted),
                     ),
                   ),
                   const SizedBox(width: JKBMSRTokens.space8),
                   Flexible(
                     child: Text(
                       alert.isResolved && alert.resolvedAt != null
-                          ? 'Resolved ${alert.resolvedAt}'
-                          : alert.createdAt,
+                          ? 'Resolved ${alert.resolvedAtLabel ?? formatEventLogTime(alert.resolvedAt!)}'
+                          : (alert.createdAtLabel ??
+                              formatEventLogTime(alert.createdAt)),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.right,
@@ -857,7 +934,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
                     icon: const Icon(Icons.check_circle_outline, size: 16),
                     label: const Text('Acknowledge'),
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 12),
                       minimumSize: const Size(0, 48),
                     ),
                   ),
@@ -882,7 +960,9 @@ class _AlertsScreenState extends State<AlertsScreen> {
             onTabSelected: _onTabSelected,
           ),
           Expanded(
-            child: _selectedTab == 0 ? _buildActiveTab(context) : _buildEventLogTab(context),
+            child: _selectedTab == 0
+                ? _buildActiveTab(context)
+                : _buildEventLogTab(context),
           ),
         ],
       ),
@@ -893,9 +973,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
     final filteredAlerts = _getFilteredActiveAlerts();
     // Group by gateway: sort by gateway name so each gateway's alerts are
     // contiguous, then draw a section header when the gateway changes.
-    final displayAlerts = [...filteredAlerts]
-      ..sort((a, b) =>
-          a.deviceName.toLowerCase().compareTo(b.deviceName.toLowerCase()));
+    final displayAlerts = [...filteredAlerts]..sort((a, b) =>
+        a.deviceName.toLowerCase().compareTo(b.deviceName.toLowerCase()));
 
     // The pack card and the search/filter row live in the same scroll view as
     // the alert rows. At large OS text scales the three together are taller
@@ -972,8 +1051,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
                       if (_selectedDate != null) ...[
                         const SizedBox(width: JKBMSRTokens.space8),
                         IconButton(
-                          onPressed: () =>
-                              setState(() => _selectedDate = null),
+                          onPressed: () => setState(() => _selectedDate = null),
                           icon: Icon(Icons.calendar_today,
                               color: context.colors.accent),
                           tooltip: 'Clear date filter',
@@ -1013,14 +1091,28 @@ class _AlertsScreenState extends State<AlertsScreen> {
               ),
             )
           else if (_activeAlerts.isEmpty)
-            const SliverFillRemaining(
+            SliverFillRemaining(
               hasScrollBody: false,
-              child: JKBMSREmptyState(
-                icon: Icons.notifications_off_outlined,
-                title: 'No active alarms',
-                description:
-                    'All battery systems are operating within normal parameters.',
-              ),
+              // An all-clear is a claim about the present, so it is only
+              // printed when a successful read is recent. A screen that has
+              // been open for hours without a refresh says so instead.
+              child: _allClearConfirmed
+                  ? const JKBMSREmptyState(
+                      icon: Icons.notifications_off_outlined,
+                      title: 'No active alarms',
+                      description:
+                          'All battery systems are operating within normal parameters.',
+                    )
+                  : JKBMSREmptyState(
+                      icon: Icons.hourglass_empty,
+                      title: 'No active alarms in the last check',
+                      description:
+                          'This list has not been confirmed recently. Refresh to check again.',
+                      action: OutlinedButton(
+                        onPressed: _loadActiveAlerts,
+                        child: const Text('Check again'),
+                      ),
+                    ),
             )
           else if (filteredAlerts.isEmpty)
             SliverFillRemaining(
@@ -1179,9 +1271,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
               header: _eventLogFailures.isEmpty
                   ? null
                   : _buildEventLogFailureBanner(context),
-              footer: _eventLogHasMoreAlerts
-                  ? _buildEventLogFooter(context)
-                  : null,
+              footer:
+                  _eventLogHasMoreAlerts ? _buildEventLogFooter(context) : null,
               actionBuilder: (entry) {
                 final alert = entry.alert;
                 if (alert == null) return null;
@@ -1306,7 +1397,8 @@ class _DeleteHistoryDialog extends StatelessWidget {
       actions: [
         TextButton(onPressed: onCancel, child: const Text('Cancel')),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: context.colors.critical),
+          style:
+              FilledButton.styleFrom(backgroundColor: context.colors.critical),
           onPressed: onConfirm,
           child: Text(confirmText),
         ),
@@ -1336,9 +1428,7 @@ class _AlertCardSkeleton extends StatelessWidget {
             ),
             SizedBox(width: JKBMSRTokens.space8),
             JKBMSRSkeleton(
-                width: 72,
-                height: 22,
-                borderRadius: JKBMSRTokens.radiusFull),
+                width: 72, height: 22, borderRadius: JKBMSRTokens.radiusFull),
           ],
         ),
         const SizedBox(height: JKBMSRTokens.space8),

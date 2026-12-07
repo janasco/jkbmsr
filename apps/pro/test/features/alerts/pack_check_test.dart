@@ -15,6 +15,9 @@ PackCheckInput _pack({
   bool? bmsLinkUp = true,
   int? secondsSinceLastTelemetry = 12,
   int? expectedIntervalSeconds = 60,
+  double maxCellDeltaV = 0.03,
+  double minCellVoltageV = 2.5,
+  double maxTemperatureC = 50.0,
 }) {
   return PackCheckInput(
     deviceName: deviceName,
@@ -30,6 +33,9 @@ PackCheckInput _pack({
     bmsLinkUp: bmsLinkUp,
     secondsSinceLastTelemetry: secondsSinceLastTelemetry,
     expectedIntervalSeconds: expectedIntervalSeconds,
+    maxCellDeltaV: maxCellDeltaV,
+    minCellVoltageV: minCellVoltageV,
+    maxTemperatureC: maxTemperatureC,
   );
 }
 
@@ -110,7 +116,24 @@ void main() {
       expect(report.verdict, PackCheckVerdict.findings);
       expect(report.findings.single.severity, PackCheckSeverity.critical);
       expect(report.findings.single.title, contains('reported at 2.45 V'));
-      expect(report.findings.single.detail, contains('2.5 V is the conventional'));
+      expect(
+        report.findings.single.detail,
+        contains('2.50 V is the configured minimum'),
+      );
+    });
+
+    test('a configured 20 mV cell-delta limit makes a 25 mV spread a finding',
+        () {
+      final report = evaluatePackCheck([
+        _pack(
+          cellVoltages: const [3.300, 3.325, 3.300, 3.300],
+          maxCellDeltaV: 0.02,
+        ),
+      ]);
+
+      expect(report.verdict, PackCheckVerdict.findings);
+      expect(report.findings.single.title, contains('25 mV above'));
+      expect(report.findings.single.detail, contains('limit is 20 mV'));
     });
 
     test('50 °C is critical, matching the dashboard temperature tiles', () {
@@ -212,7 +235,10 @@ void main() {
     test('critical findings sort ahead of attention findings', () {
       final report = evaluatePackCheck([
         _pack(deviceName: 'Attic pack', cellVoltages: const [3.300, 3.355]),
-        _pack(deviceName: 'Garage pack', temperature1C: 55.0, temperature2C: 55.0),
+        _pack(
+            deviceName: 'Garage pack',
+            temperature1C: 55.0,
+            temperature2C: 55.0),
       ]);
 
       expect(report.verdict, PackCheckVerdict.findings);
@@ -223,7 +249,8 @@ void main() {
     test('more than three findings are capped and counted', () {
       final report = evaluatePackCheck([
         for (var i = 0; i < 4; i++)
-          _pack(deviceName: 'Pack $i', temperature1C: 55.0, temperature2C: 55.0),
+          _pack(
+              deviceName: 'Pack $i', temperature1C: 55.0, temperature2C: 55.0),
       ]);
 
       expect(report.verdict, PackCheckVerdict.findings);

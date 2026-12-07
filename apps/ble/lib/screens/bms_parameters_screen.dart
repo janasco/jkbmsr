@@ -55,6 +55,7 @@ class _BmsParametersScreenState extends State<BmsParametersScreen> {
       builder: (ctx) => AuthPinDialog(
         target: 'BMS PARAMETERS',
         onVerifyPin: (enteredPin) => _security.verifyPin(enteredPin),
+        failureMessage: () => _security.lastVerifyError,
         onVerified: (enteredPin) {
           setState(() => _unlockedIds.add(p.id));
           Navigator.pop(ctx);

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user.dart';
+import 'cache_service.dart';
 
 /// Service to persist and manage the user's session JWT token and profile details.
 /// Uses SharedPreferences as a cross-platform local storage.
@@ -77,6 +78,10 @@ class AuthStore extends ChangeNotifier {
     await prefs.remove(_keyUserSession);
     await prefs.remove(_keyBackgroundedAt);
     _cachedUser = null;
+    // Logout, idle timeout, a 401 and account deletion all pass through here.
+    // Without this the next account's failed fetch silently falls back to the
+    // previous account's gateways, alerts and telemetry.
+    await CacheService.instance.clearCache();
     notifyListeners();
   }
 
@@ -85,7 +90,8 @@ class AuthStore extends ChangeNotifier {
   /// entirely while backgrounded, not just app-switcher backgrounding.
   Future<void> recordBackgrounded() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_keyBackgroundedAt, DateTime.now().millisecondsSinceEpoch);
+    await prefs.setInt(
+        _keyBackgroundedAt, DateTime.now().millisecondsSinceEpoch);
   }
 
   /// Call on every foreground transition (app resume, and once at cold

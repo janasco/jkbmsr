@@ -209,24 +209,28 @@ class Contribution {
 
   // ---- Serialisation -------------------------------------------------------
 
-  /// The device serial lives at bytes 86..97 of the JK02 device-info frame. The
+  /// The device serial lives at bytes 86..96 inclusive of the JK02 device-info
+  /// frame. The parser reads exactly that range (`sublist(86, 97)`), and this is
+  /// its exclusive end: byte 97 belongs to the next field and must survive. The
   /// serial has its own opt-in (`bms.serialHash`), but the raw frame carries the
   /// same bytes, so leaving the frame untouched would put the serial back into a
   /// payload whose redaction says it was withheld. Zeroing those bytes here is
   /// what makes "withheld" true of the whole document.
+  static const int deviceInfoSerialStartByte = 86;
+  static const int deviceInfoSerialEndByteExclusive = 97;
+
   static String redactDeviceInfoSerialHex(String hex) {
-    const startByte = 86;
-    const endByte = 97; // inclusive
     final out = StringBuffer();
     for (var i = 0; i + 1 < hex.length; i += 2) {
       final byteIndex = i ~/ 2;
-      final inSerial = byteIndex >= startByte && byteIndex <= endByte;
+      final inSerial = byteIndex >= deviceInfoSerialStartByte &&
+          byteIndex < deviceInfoSerialEndByteExclusive;
       out.write(inSerial ? '00' : hex.substring(i, i + 2));
     }
     // Raw frames are always whole bytes, but never drop a stray trailing nibble.
     if (hex.length.isOdd) out.write(hex[hex.length - 1]);
 
-    // Zeroing twelve payload bytes breaks the frame's checksum, and a frame with a
+    // Zeroing eleven payload bytes breaks the frame's checksum, and a frame with a
     // bad checksum is not evidence: the triage verifier would reject every default
     // capture, and the donor's frame would stop being decodable. JK02's check is a
     // one-byte sum over everything before the last byte, so it is recomputed here.

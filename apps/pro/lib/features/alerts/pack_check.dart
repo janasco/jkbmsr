@@ -97,6 +97,9 @@ class PackCheckInput {
     this.bmsLinkUp,
     this.secondsSinceLastTelemetry,
     this.expectedIntervalSeconds,
+    this.maxCellDeltaV = kPackCheckDefaultMaxCellDeltaV,
+    this.minCellVoltageV = kPackCheckDefaultMinCellVoltageV,
+    this.maxTemperatureC = kPackCheckDefaultMaxTemperatureC,
   });
 
   final String deviceName;
@@ -110,6 +113,13 @@ class PackCheckInput {
   final bool isCharging;
   final bool isDischarging;
 
+  /// The gateway's configured alert thresholds. The server evaluates alarms
+  /// against these, so the card must too: a tightened 20 mV setting cannot
+  /// produce a server warning while the card calls the pack normal.
+  final double maxCellDeltaV;
+  final double minCellVoltageV;
+  final double maxTemperatureC;
+
   /// Null means the payload did not report the link, which must not be read as
   /// down. False is an explicit "no BMS link".
   final bool? bmsLinkUp;
@@ -117,20 +127,20 @@ class PackCheckInput {
   final int? expectedIntervalSeconds;
 }
 
-/// A pack is only called imbalanced when the cell view would already say
-/// "Check cells": `JKBMSRCellVoltageGrid.balanceLabel` treats <=10 mV as very
-/// balanced and <=30 mV as balanced. Reusing that boundary keeps the card and
-/// the cell screen from disagreeing about the same pack.
-const int _kCellSpreadAttentionMv = 30;
+/// Fallback cell-delta threshold. The server's configured `maxCellDeltaV` is
+/// threaded through [PackCheckInput] and used when present; this default
+/// matches the cell view's own "balanced up to 30 mV" boundary for callers
+/// that only have telemetry.
+const double kPackCheckDefaultMaxCellDeltaV = 0.03;
 
 /// 2.5 V is the conventional LiFePO4 discharge cutoff and the app's own
 /// default minimum cell voltage (SettingsScreen's `2.5` initial value).
-const double _kCellCutoffVolts = 2.5;
+const double kPackCheckDefaultMinCellVoltageV = 2.5;
 
 /// The app's temperature tiles already treat >=50 °C as "Hot" and paint it
 /// critical (`temperature_tiles.dart`, `_tempMood` / `_tempColor`). Reusing
 /// that boundary means the card never contradicts the dashboard.
-const double _kHighTemperatureC = 50.0;
+const double kPackCheckDefaultMaxTemperatureC = 50.0;
 
 /// Explicit engineering choice: the app does not know where the two pack
 /// sensors are mounted, so only a 10 °C gap is surfaced. The finding states
@@ -184,7 +194,8 @@ PackCheckReport evaluatePackCheck(
 
   if (allFindings.isNotEmpty) {
     allFindings.sort(_bySeverityThenName);
-    final shown = allFindings.take(_kMaxRenderedFindings).toList(growable: false);
+    final shown =
+        allFindings.take(_kMaxRenderedFindings).toList(growable: false);
     return PackCheckReport(
       verdict: PackCheckVerdict.findings,
       findings: shown,
@@ -235,7 +246,8 @@ String? _withNoDataNote(
       .length;
   if (noData == 0) return coverageNote;
 
-  final note = '$noData of ${perPack.length} gateways had no readings to check.';
+  final note =
+      '$noData of ${perPack.length} gateways had no readings to check.';
   if (coverageNote == null || coverageNote.isEmpty) return note;
   return '$coverageNote $note';
 }
@@ -271,9 +283,11 @@ PackCheckReport _evaluatePack(PackCheckInput pack) {
     if (pack.cellVoltages.length >= 2) {
       hasPackReading = true;
       final spread = _cellSpread(pack.cellVoltages);
-      facts.add('${pack.cellVoltages.length} cells · ${spread.spreadMv} mV spread');
-      if (spread.spreadMv > _kCellSpreadAttentionMv) {
-        findings.add(_cellSpreadFinding(pack, spread));
+      final deltaLimitMv = (pack.maxCellDeltaV * 1000).round();
+      facts.add(
+          '${pack.cellVoltages.length} cells · ${spread.spreadMv} mV spread');
+      if (spread.spreadMv > deltaLimitMv) {
+        findings.add(_cellSpreadFinding(pack, spread, deltaLimitMv));
       }
     }
 
@@ -281,21 +295,24 @@ PackCheckReport _evaluatePack(PackCheckInput pack) {
     // temperature is treated as unreported rather than shown as a measurement.
     // The card currently checks heat only, not cold.
     final temps = <double>[
-      if (pack.temperature1C != null && pack.temperature1C! > 0) pack.temperature1C!,
-      if (pack.temperature2C != null && pack.temperature2C! > 0) pack.temperature2C!,
+      if (pack.temperature1C != null && pack.temperature1C! > 0)
+        pack.temperature1C!,
+      if (pack.temperature2C != null && pack.temperature2C! > 0)
+        pack.temperature2C!,
     ];
     if (temps.isNotEmpty) {
       hasPackReading = true;
       final hottest = temps.reduce((a, b) => a > b ? a : b);
       facts.add('${hottest.toStringAsFixed(1)} °C');
-      if (hottest >= _kHighTemperatureC) {
+      if (hottest >= pack.maxTemperatureC) {
         findings.add(
           PackCheckFinding(
             deviceName: pack.deviceName,
             severity: PackCheckSeverity.critical,
             title: 'Pack temperature is ${hottest.toStringAsFixed(1)} °C',
-            detail: '50 °C is the app\'s own "Hot" boundary. Most LiFePO4 '
-                'cells are only charged up to 45 °C.',
+            detail: '${pack.maxTemperatureC.toStringAsFixed(0)} °C is the '
+                'configured maximum temperature. Most LiFePO4 cells are only '
+                'charged up to 45 °C.',
           ),
         );
       }
@@ -309,7 +326,8 @@ PackCheckReport _evaluatePack(PackCheckInput pack) {
             PackCheckFinding(
               deviceName: pack.deviceName,
               severity: PackCheckSeverity.attention,
-              title: 'Temperature sensors read ${gap.toStringAsFixed(1)} °C apart',
+              title:
+                  'Temperature sensors read ${gap.toStringAsFixed(1)} °C apart',
               detail: 'Sensor 1: ${t1.toStringAsFixed(1)} °C · '
                   'Sensor 2: ${t2.toStringAsFixed(1)} °C. The app does not '
                   'know where each sensor is mounted.',
@@ -339,9 +357,11 @@ PackCheckReport _evaluatePack(PackCheckInput pack) {
   }
 
   final prefix = pack.deviceName.trim().isEmpty ? '' : '${pack.deviceName}: ';
+  final limits =
+      'limits ${(pack.maxCellDeltaV * 1000).round()} mV / ${pack.maxTemperatureC.toStringAsFixed(0)} °C';
   return PackCheckReport(
     verdict: PackCheckVerdict.clear,
-    facts: ['$prefix${facts.join(' · ')}'],
+    facts: ['$prefix${facts.join(' · ')} · $limits'],
   );
 }
 
@@ -411,21 +431,23 @@ _CellSpread _cellSpread(List<double> volts) {
   );
 }
 
-PackCheckFinding _cellSpreadFinding(PackCheckInput pack, _CellSpread spread) {
-  final atCutoff = spread.minVolts <= _kCellCutoffVolts;
+PackCheckFinding _cellSpreadFinding(
+    PackCheckInput pack, _CellSpread spread, int deltaLimitMv) {
+  final atCutoff = spread.minVolts <= pack.minCellVoltageV;
   final title = atCutoff
       ? 'Cell ${spread.minCell} is reported at ${spread.minVolts.toStringAsFixed(2)} V'
       : 'Cell ${spread.maxCell} is ${spread.spreadMv} mV above cell ${spread.minCell}';
   return PackCheckFinding(
     deviceName: pack.deviceName,
-    severity: atCutoff ? PackCheckSeverity.critical : PackCheckSeverity.attention,
+    severity:
+        atCutoff ? PackCheckSeverity.critical : PackCheckSeverity.attention,
     title: title,
     detail: 'Max ${spread.maxVolts.toStringAsFixed(3)} V · '
         'min ${spread.minVolts.toStringAsFixed(3)} V · '
-        'spread ${spread.spreadMv} mV. The cell view calls a pack balanced '
-        'up to 30 mV.'
-        '${atCutoff ? ' 2.5 V is the conventional LiFePO4 cutoff and the '
-            'app\'s default minimum.' : ''}',
+        'spread ${spread.spreadMv} mV. The configured cell-delta limit is '
+        '$deltaLimitMv mV.'
+        '${atCutoff ? ' ${pack.minCellVoltageV.toStringAsFixed(2)} V is the '
+            'configured minimum cell voltage.' : ''}',
   );
 }
 
@@ -446,7 +468,8 @@ PackCheckFinding? _socUnderLoadFinding(PackCheckInput pack) {
       severity: PackCheckSeverity.attention,
       title: 'Pack is at ${soc.round()}% and being discharged at '
           '${current.abs().toStringAsFixed(1)} A',
-      detail: 'About ${cRate.toStringAsFixed(1)} C from a ${capacity.toStringAsFixed(0)} Ah pack. '
+      detail:
+          'About ${cRate.toStringAsFixed(1)} C from a ${capacity.toStringAsFixed(0)} Ah pack. '
           'At the bottom of the range the weakest cell reaches its cutoff first.',
     );
   }
@@ -457,7 +480,8 @@ PackCheckFinding? _socUnderLoadFinding(PackCheckInput pack) {
       severity: PackCheckSeverity.attention,
       title: 'Pack is at ${soc.round()}% and being charged at '
           '${current.abs().toStringAsFixed(1)} A',
-      detail: 'About ${cRate.toStringAsFixed(1)} C into a ${capacity.toStringAsFixed(0)} Ah pack. '
+      detail:
+          'About ${cRate.toStringAsFixed(1)} C into a ${capacity.toStringAsFixed(0)} Ah pack. '
           'At the top of the range the fullest cell reaches its cutoff first.',
     );
   }

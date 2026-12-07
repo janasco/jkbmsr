@@ -89,7 +89,16 @@ class StatusScreen extends StatelessWidget {
                   const SizedBox(height: 14),
 
                   // ACTIVE BMS ALARMS (severity cards / all-clear)
-                  AlertsSection(status: status, isConnected: hasLiveData),
+                  AlertsSection(
+                    status: status,
+                    isConnected: hasLiveData,
+                    // The cell-count flag is only computed once a settings
+                    // snapshot supplies the configured count *and* the frame
+                    // supplies either an enabled-cell count or reported cells.
+                    // Until then the panel must not call the cell count normal.
+                    cellCountEvaluated: (bleService.currentSettings.values['cellCount'] ?? 0) > 0 &&
+                        (status.enabledCellCount > 0 || status.cells.isNotEmpty),
+                  ),
                   const SizedBox(height: 14),
 
                   // BATTERY METRICS GRID (10-ITEM 2-COLUMN MATRIX)

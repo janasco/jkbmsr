@@ -53,6 +53,7 @@ class _ControlScreenState extends State<ControlScreen> {
       builder: (ctx) => AuthPinDialog(
         target: 'CONTROL',
         onVerifyPin: (enteredPin) => _security.verifyPin(enteredPin),
+        failureMessage: () => _security.lastVerifyError,
         onVerified: (enteredPin) => Navigator.pop(ctx, enteredPin),
         onDismiss: () => Navigator.pop(ctx),
       ),

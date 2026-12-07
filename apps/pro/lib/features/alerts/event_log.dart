@@ -1,6 +1,7 @@
 import '../../models/alert.dart';
 import '../../models/ble_history_event.dart';
 import '../../models/ota_event.dart';
+import '../../utils/backend_time.dart';
 
 /// What produced one entry in the event log. Kept separate from the alert
 /// severity because an unresolved alarm, a gateway connection and a firmware
@@ -80,19 +81,7 @@ class OtaEventRecord {
 /// arrive as ISO-8601. A value that cannot be parsed returns null rather than
 /// a fabricated time, and such an entry sorts last instead of pretending to
 /// be the oldest thing that ever happened.
-DateTime? parseEventLogTime(String raw) {
-  final text = raw.trim();
-  if (text.isEmpty) return null;
-
-  var normalized = text;
-  if (normalized.contains(' ') && !normalized.contains('T')) {
-    normalized = normalized.replaceFirst(' ', 'T');
-  }
-  final hasZone = normalized.endsWith('Z') ||
-      RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(normalized);
-  if (!hasZone) normalized = '${normalized}Z';
-  return DateTime.tryParse(normalized);
-}
+DateTime? parseEventLogTime(String raw) => parseBackendTime(raw);
 
 /// Human-readable local time for an entry header; falls back to the source
 /// string when it could not be parsed so nothing is silently dropped.
@@ -156,7 +145,8 @@ EventLogEntry _alertEntry(Alert alert) {
     EventLogField('Raised', formatEventLogTime(alert.createdAt)),
   ];
   if (alert.resolvedAt != null && alert.resolvedAt!.trim().isNotEmpty) {
-    fields.add(EventLogField('Resolved', formatEventLogTime(alert.resolvedAt!)));
+    fields
+        .add(EventLogField('Resolved', formatEventLogTime(alert.resolvedAt!)));
   }
   if (alert.id.isNotEmpty) {
     fields.add(EventLogField('Alert ID', '#${alert.id}', mono: true));
@@ -177,7 +167,8 @@ EventLogEntry _alertEntry(Alert alert) {
 EventLogEntry _bleEntry(BleSessionRecord record, int index) {
   final event = record.event;
   final name = event.advertisedName.isEmpty ? 'JK-BMS' : event.advertisedName;
-  final frames = event.framesDecoded == 1 ? '1 frame' : '${event.framesDecoded} frames';
+  final frames =
+      event.framesDecoded == 1 ? '1 frame' : '${event.framesDecoded} frames';
   final gateway = record.deviceName.isNotEmpty
       ? record.deviceName
       : (record.deviceId.isNotEmpty ? record.deviceId : '-');
@@ -257,7 +248,8 @@ EventLogEntry _otaEntry(OtaEventRecord record) {
         'Result',
         event.lastResult.isEmpty ? '-' : _capitalize(event.lastResult),
       ),
-      EventLogField('Offered version', version.isEmpty ? '-' : version, mono: true),
+      EventLogField('Offered version', version.isEmpty ? '-' : version,
+          mono: true),
       EventLogField('Check succeeded', event.lastCheckSucceeded ? 'Yes' : 'No'),
       EventLogField('Update available', event.updateAvailable ? 'Yes' : 'No'),
       EventLogField('Update applied', event.updateApplied ? 'Yes' : 'No'),
