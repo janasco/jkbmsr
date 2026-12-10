@@ -19,13 +19,23 @@ enum AppUpdateRoute {
 
 /// The outcome of one update check.
 class AppUpdateDecision {
-  const AppUpdateDecision(this.route, {this.blocking = false});
+  const AppUpdateDecision(
+    this.route, {
+    this.blocking = false,
+    this.installStatus = PlayInstallStatus.unknown,
+  });
 
   final AppUpdateRoute route;
 
   /// True when a Play release is marked high-priority and the immediate flow
   /// should not offer a "Later".
   final bool blocking;
+
+  /// What Play last reported about the install itself. A `downloaded` status
+  /// means the flexible update is ready to install even when the availability
+  /// field no longer says "available", so the coordinator can offer the restart
+  /// on resume without starting a second download.
+  final PlayInstallStatus installStatus;
 }
 
 /// Decides how an update should be offered.
@@ -58,16 +68,35 @@ class AppUpdateService {
   Future<AppUpdateDecision> _checkViaPlay() async {
     try {
       final status = await _play.checkForUpdate();
+      // A downloaded flexible update is installable even if Play no longer
+      // reports "available"; report the install state so a resume can offer the
+      // restart without another download.
+      if (status.installStatus == PlayInstallStatus.downloaded) {
+        return AppUpdateDecision(
+          status.requiresImmediate
+              ? AppUpdateRoute.playImmediate
+              : AppUpdateRoute.playFlexible,
+          blocking: status.isBlocking,
+          installStatus: status.installStatus,
+        );
+      }
       if (!status.updateAvailable) {
-        return const AppUpdateDecision(AppUpdateRoute.none);
+        return AppUpdateDecision(
+          AppUpdateRoute.none,
+          installStatus: status.installStatus,
+        );
       }
       if (status.requiresImmediate) {
         return AppUpdateDecision(
           AppUpdateRoute.playImmediate,
           blocking: status.isBlocking,
+          installStatus: status.installStatus,
         );
       }
-      return const AppUpdateDecision(AppUpdateRoute.playFlexible);
+      return AppUpdateDecision(
+        AppUpdateRoute.playFlexible,
+        installStatus: status.installStatus,
+      );
     } catch (_) {
       // Play unavailable, or not actually a Play build. There is no sideload
       // fallback for this app; nothing is offered.

@@ -6,8 +6,8 @@ import 'services/ble_service.dart';
 import 'services/bluetooth_notice.dart';
 import 'services/bluetooth_on.dart';
 import 'services/entitlement_service.dart';
+import 'services/play_update_coordinator.dart';
 import 'services/theme_service.dart';
-import 'widgets/app_update_prompt.dart';
 import 'widgets/bottom_nav_bar.dart';
 import 'widgets/bms_drawer.dart';
 import 'widgets/support_modal.dart';
@@ -17,6 +17,7 @@ import 'screens/cells_screen.dart';
 import 'screens/controls_screen.dart';
 import 'screens/devices_screen.dart';
 import 'screens/welcome_screen.dart';
+import 'widgets/app_update_prompt.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -119,6 +120,7 @@ class MainHomeScreen extends StatefulWidget {
 class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObserver {
   final _bleService = BleBmsService();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  late final PlayUpdateCoordinator _updateCoordinator;
   NavTab _currentTab = NavTab.status;
 
   // First-run gate: show the welcome screen until a BMS has been connected
@@ -152,12 +154,18 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
         _welcomeChecked = true;
       });
     });
-    // Prompt once per launch if a newer build has been published. A
-    // Play-installed copy updates through Play's in-app flow; a sideloaded copy
-    // keeps the direct-APK prompt (see promptForAppUpdate).
+    // Prompt once per launch if a newer build has been published, and again on
+    // resume if Play finished a download while the app was away. A Play-installed
+    // copy updates through Play's in-app flow; a sideloaded copy keeps the
+    // direct-APK prompt.
+    _updateCoordinator = PlayUpdateCoordinator(
+      contextProvider: () => mounted ? context : null,
+      appName: 'JK BMS Bluetooth',
+    )..start();
+    registerUpdateCoordinator(_updateCoordinator);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      promptForAppUpdate(contextProvider: () => context);
+      _updateCoordinator.checkOnLaunch();
     });
   }
 
@@ -184,6 +192,8 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _adapterStateSub?.cancel();
+    unregisterUpdateCoordinator(_updateCoordinator);
+    unawaited(_updateCoordinator.dispose());
     super.dispose();
   }
 
@@ -192,6 +202,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _bleService.handleAppLifecycleState(state);
+    _updateCoordinator.handleAppLifecycleState(state);
   }
 
   void _switchTab(NavTab newTab) {
@@ -216,14 +227,12 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
     }
   }
 
-  // The drawer's "Software Update" row. Routed through the shared update flow
+  // The drawer's "Software Update" row. Routed through the shared coordinator
   // so a Play-installed copy gets Play's In-App Update, while a sideloaded copy
-  // still gets the existing direct-APK `SoftwareUpdateModal`.
+  // still gets the existing direct-APK `SoftwareUpdateModal`. A manual check
+  // deliberately bypasses the once-per-session offer guard.
   void _checkForSoftwareUpdate() {
-    promptForAppUpdate(
-      contextProvider: () => mounted ? context : null,
-      manual: true,
-    );
+    _updateCoordinator.checkManually();
   }
 
   void _showSupportModal() {

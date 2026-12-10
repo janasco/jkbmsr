@@ -9,9 +9,10 @@ import 'services/biometric_auth_service.dart';
 import 'services/biometric_relogin.dart';
 import 'services/clone_guard_service.dart';
 import 'services/notification_service.dart';
-import 'widgets/app_update_prompt.dart';
+import 'services/play_update_coordinator.dart';
 import 'widgets/shared/design_system/theme.dart';
 import 'widgets/shared/design_system/components.dart';
+import 'widgets/app_update_prompt.dart';
 
 late final ThemeController themeController;
 
@@ -65,17 +66,25 @@ class JKBMSRApp extends StatefulWidget {
 }
 
 class _JKBMSRAppState extends State<JKBMSRApp> with WidgetsBindingObserver {
+  late final PlayUpdateCoordinator _updateCoordinator;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Prompt once per launch if a newer build has been published. Play
-    // installs update through Play's in-app flow; sideloaded copies keep the
-    // direct-APK prompt (see promptForAppUpdate).
-    WidgetsBinding.instance.addPostFrameCallback((_) => promptForAppUpdate(
-          contextProvider: () =>
-              jkbmsrRouter.routerDelegate.navigatorKey.currentContext,
-        ));
+    // Check once per launch and again on resume, so a flexible download that
+    // finished while the app was away still offers its restart. Play installs
+    // update through Play's in-app flow; sideloaded copies keep the direct-APK
+    // prompt.
+    _updateCoordinator = PlayUpdateCoordinator(
+      contextProvider: () =>
+          jkbmsrRouter.routerDelegate.navigatorKey.currentContext,
+      appName: 'JK BMS Remote',
+    )..start();
+    registerUpdateCoordinator(_updateCoordinator);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _updateCoordinator.checkOnLaunch(),
+    );
     // Foreground pushes don't produce a system notification on their own;
     // surface them as an in-app toast instead.
     NotificationService.instance.onForegroundMessage?.listen((message) {
@@ -99,12 +108,15 @@ class _JKBMSRAppState extends State<JKBMSRApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unregisterUpdateCoordinator(_updateCoordinator);
+    unawaited(_updateCoordinator.dispose());
     unawaited(NotificationService.instance.stopListeningForNotificationTaps());
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _updateCoordinator.handleAppLifecycleState(state);
     // paused: backgrounded. inactive covers the transient iOS state (e.g. a
     // call/notification overlay) too, which is fine — enforceIdleTimeout
     // only actually signs out once idleTimeout has genuinely elapsed.

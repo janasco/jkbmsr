@@ -1,6 +1,6 @@
 name: jkbmsr_pro
 description: "JK BMS Remote — cloud monitoring for JK-BMS. Not affiliated with JK-BMS."
-version: 1.3.60+92
+version: 1.3.61+93
 
 publish_to: 'none'
 

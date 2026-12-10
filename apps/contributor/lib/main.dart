@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'screens/home_screen.dart';
@@ -5,9 +7,10 @@ import 'services/app_info.dart';
 import 'services/consent_controller.dart';
 import 'services/consent_store.dart';
 import 'services/coverage_service.dart';
+import 'services/play_update_coordinator.dart';
 import 'theme/app_theme.dart';
-import 'widgets/app_update_prompt.dart';
 import 'widgets/consent_gate.dart';
+import 'widgets/app_update_prompt.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,19 +41,39 @@ class ContributorApp extends StatefulWidget {
   State<ContributorApp> createState() => _ContributorAppState();
 }
 
-class _ContributorAppState extends State<ContributorApp> {
+class _ContributorAppState extends State<ContributorApp>
+    with WidgetsBindingObserver {
   final _navigatorKey = GlobalKey<NavigatorState>();
+  late final PlayUpdateCoordinator _updateCoordinator;
 
   @override
   void initState() {
     super.initState();
-    // Prompt once per launch if Play has a newer build. Contributor is
+    WidgetsBinding.instance.addObserver(this);
+    // Check once per launch and again on resume, so a flexible download that
+    // finished while the app was away still offers its restart. Contributor is
     // Play-only: a non-Play install does nothing (no APK channel exists).
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      promptForAppUpdate(
-        contextProvider: () => _navigatorKey.currentContext,
-      );
-    });
+    _updateCoordinator = PlayUpdateCoordinator(
+      contextProvider: () => _navigatorKey.currentContext,
+      appName: AppInfo.appName,
+    )..start();
+    registerUpdateCoordinator(_updateCoordinator);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _updateCoordinator.checkOnLaunch(),
+    );
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unregisterUpdateCoordinator(_updateCoordinator);
+    unawaited(_updateCoordinator.dispose());
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _updateCoordinator.handleAppLifecycleState(state);
   }
 
   @override

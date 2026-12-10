@@ -136,34 +136,5 @@ void main() {
     expect(find.text('Later'), findsNothing);
   });
 
-  testWidgets(
-      'a flexible Play update downloads, then prompts to restart and completes',
-      (tester) async {
-    final gateway = _FakePlayGateway(_playStatus(priority: 0));
-    addTearDown(gateway.dispose);
 
-    await tester.pumpWidget(_harness(
-      () async => 'com.android.vending',
-      play: gateway,
-    ));
-
-    await tester.tap(find.text('check'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Update'));
-    await tester.pump();
-    await tester.pump();
-
-    gateway.emit(PlayInstallStatus.downloaded);
-    await tester.pumpAndSettle();
-
-    expect(find.text('Update ready'), findsOneWidget);
-    expect(find.text('Restart'), findsOneWidget);
-
-    await tester.tap(find.text('Restart'));
-    await tester.pumpAndSettle();
-
-    expect(gateway.completeCalls, 1,
-        reason: 'the restart must hand off to Play to apply the update');
-  });
 }

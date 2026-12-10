@@ -47,6 +47,7 @@ class AppUpdateDecision {
     this.version,
     this.blocking = false,
     this.noUpdate,
+    this.installStatus = PlayInstallStatus.unknown,
   });
 
   /// Nothing to offer because the source was reached and is current.
@@ -72,6 +73,12 @@ class AppUpdateDecision {
   /// actually reached a source and learned the app is current, or could not
   /// learn anything. Null when an update is being offered.
   final AppUpdateNoUpdate? noUpdate;
+
+  /// What Play last reported about the install itself. A `downloaded` status
+  /// means the flexible update is ready to install even when the availability
+  /// field no longer says "available", so the coordinator can offer the restart
+  /// on resume without starting a second download.
+  final PlayInstallStatus installStatus;
 }
 
 /// Decides how an update should be offered, branching on how the app was
@@ -121,14 +128,36 @@ class AppUpdateService {
   Future<AppUpdateDecision> _checkViaPlay() async {
     try {
       final status = await _play.checkForUpdate();
-      if (!status.updateAvailable) return AppUpdateDecision.upToDate;
+      // A downloaded flexible update is installable even if Play no longer
+      // reports "available"; report the install state so a resume can offer the
+      // restart without another download.
+      if (status.installStatus == PlayInstallStatus.downloaded) {
+        return AppUpdateDecision(
+          status.requiresImmediate
+              ? AppUpdateRoute.playImmediate
+              : AppUpdateRoute.playFlexible,
+          blocking: status.isBlocking,
+          installStatus: status.installStatus,
+        );
+      }
+      if (!status.updateAvailable) {
+        return AppUpdateDecision(
+          AppUpdateRoute.none,
+          noUpdate: AppUpdateNoUpdate.upToDate,
+          installStatus: status.installStatus,
+        );
+      }
       if (status.requiresImmediate) {
         return AppUpdateDecision(
           AppUpdateRoute.playImmediate,
           blocking: status.isBlocking,
+          installStatus: status.installStatus,
         );
       }
-      return const AppUpdateDecision(AppUpdateRoute.playFlexible);
+      return AppUpdateDecision(
+        AppUpdateRoute.playFlexible,
+        installStatus: status.installStatus,
+      );
     } catch (_) {
       // Play unavailable, or not actually a Play build. A Play-installed copy
       // is never redirected to the in-app APK download as a fallback — doing so
