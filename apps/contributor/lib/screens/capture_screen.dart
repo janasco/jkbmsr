@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:app_settings/app_settings.dart';
 import 'package:flutter/material.dart';
 
 import '../l10n/strings.dart';
@@ -38,11 +39,21 @@ enum _Stage { idle, scanning, capturing, stopped, error }
 /// Capture is consent-gated: it cannot start without consent, even if this
 /// screen is reached another way.
 class CaptureScreen extends StatefulWidget {
-  const CaptureScreen({super.key, this.controller, this.captureDuration});
+  const CaptureScreen({
+    super.key,
+    this.controller,
+    this.captureDuration,
+    this.openSettings,
+  });
 
   /// Injected for tests; defaults to the real BLE-backed service.
   final CaptureController? controller;
   final Duration? captureDuration;
+
+  /// Opens the OS app-settings page. Injected in tests so the permission-denied
+  /// action can be exercised without a platform plugin; defaults to the real
+  /// `app_settings` call.
+  final Future<void> Function()? openSettings;
 
   @override
   State<CaptureScreen> createState() => _CaptureScreenState();
@@ -54,6 +65,10 @@ class _CaptureScreenState extends State<CaptureScreen>
       widget.controller ?? CaptureService(transport: UniversalBleTransport());
   late final Duration _duration =
       widget.captureDuration ?? CaptureService.defaultDuration;
+
+  /// Opens the OS app-settings page. Injected in tests.
+  late final Future<void> Function() _openSettings =
+      widget.openSettings ?? AppSettings.openAppSettings;
 
   /// Drives the progress bar over the capture window. Deliberately an animation
   /// rather than a `Timer`: it is smooth, it stops when told to, and a test can
@@ -74,20 +89,62 @@ class _CaptureScreenState extends State<CaptureScreen>
   BleCaptureFailureKind? _captureErrorKind;
   List<BleScanResult> _devices = const [];
   StreamSubscription<List<BleScanResult>>? _scanSubscription;
+
+  /// The completer the current `_startScan` awaits. A restart completes the
+  /// previous one so its caller cannot hang forever, and a generation counter
+  /// makes a superseded scan ignore its own late callbacks.
+  Completer<void>? _scanDone;
+  int _scanGeneration = 0;
+
   bool _scanComplete = false;
   CaptureProgress? _progress;
   bool _cancelled = false;
 
   @override
   void dispose() {
+    // Leaving the screen mid-capture must stop collection as well as the
+    // scanner. Without this the BLE link and the window kept running with no
+    // UI to stop them.
+    _cancelled = true;
+    _scanDone?.complete();
+    _scanDone = null;
     _scanSubscription?.cancel();
     _bar.dispose();
     super.dispose();
   }
 
   Future<void> _startScan() async {
+    final generation = ++_scanGeneration;
+
+    // Complete the previous wait before dropping its subscription: cancelling
+    // the subscription does not fire `onDone`, so its `_startScan` would
+    // otherwise await forever.
+    final previous = _scanDone;
+    _scanDone = null;
+    if (previous != null && !previous.isCompleted) previous.complete();
+
     await _scanSubscription?.cancel();
-    if (!mounted) return;
+    _scanSubscription = null;
+    if (!mounted || generation != _scanGeneration) return;
+
+    // A device with no BLE support can never scan. Asking first turns a
+    // misleading "trying again is safe" into the unsupported sentence, and
+    // avoids starting a scan the platform will refuse.
+    if (!await _controller.isSupported()) {
+      if (!mounted || generation != _scanGeneration) return;
+      setState(() {
+        _stage = _Stage.error;
+        _status = '';
+        _devices = const [];
+        _error = ScanStrings.scanFailure(BleScanFailureKind.unsupported);
+        _errorKind = BleScanFailureKind.unsupported;
+        _captureErrorKind = null;
+        _scanComplete = true;
+      });
+      return;
+    }
+    if (!mounted || generation != _scanGeneration) return;
+
     setState(() {
       _stage = _Stage.scanning;
       _status = 'Scanning for a JK-BMS…';
@@ -99,13 +156,15 @@ class _CaptureScreenState extends State<CaptureScreen>
     });
 
     final completer = Completer<void>();
+    _scanDone = completer;
     _scanSubscription = _controller.scan().listen(
       (devices) {
-        if (!mounted) return;
+        if (!mounted || generation != _scanGeneration) return;
         setState(() => _devices = devices);
       },
       onError: (Object e) {
-        if (!mounted) return;
+        if (!completer.isCompleted) completer.complete();
+        if (!mounted || generation != _scanGeneration) return;
         // Bluetooth-off (and permission/location failures) are actionable
         // states, not internal errors: show the plain sentence, and keep the
         // raw reason in the logs rather than in the product text.
@@ -117,10 +176,13 @@ class _CaptureScreenState extends State<CaptureScreen>
           _errorKind = failure.kind;
         });
       },
-      onDone: () => completer.complete(),
+      onDone: () {
+        if (!completer.isCompleted) completer.complete();
+      },
     );
     await completer.future;
-    if (!mounted) return;
+    if (!mounted || generation != _scanGeneration) return;
+    _scanDone = null;
     setState(() {
       _scanComplete = true;
       if (_devices.isEmpty) {
@@ -477,13 +539,17 @@ class _CaptureScreenState extends State<CaptureScreen>
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
-          child: TextButton(
-            onPressed: _startScan,
-            child: const Text('Scan again'),
+        // Restarting a scan while one is still running is what let an old
+        // transport deadline stop the new scan and leave the first wait hanging.
+        // Offer the action only once this scan has actually finished.
+        if (_scanComplete)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
+            child: TextButton(
+              onPressed: _startScan,
+              child: const Text('Scan again'),
+            ),
           ),
-        ),
       ],
     );
   }
@@ -636,12 +702,17 @@ class _CaptureScreenState extends State<CaptureScreen>
     final scheme = theme.colorScheme;
     final bluetoothOff = _errorKind == BleScanFailureKind.bluetoothOff ||
         _captureErrorKind == BleCaptureFailureKind.bluetoothOff;
+    final permissionDenied =
+        _errorKind == BleScanFailureKind.permissionDenied;
 
     final String hint;
     if (bluetoothOff) {
       hint = 'Turn Bluetooth on, then try again.';
-    } else if (_errorKind == BleScanFailureKind.permissionDenied) {
-      hint = 'Allow the Bluetooth permission, then try again.';
+    } else if (permissionDenied) {
+      hint =
+          'Allow the Bluetooth permission in Settings, then try again.';
+    } else if (_errorKind == BleScanFailureKind.unsupported) {
+      hint = 'This device cannot scan for Bluetooth LE devices.';
     } else if (_captureErrorKind == BleCaptureFailureKind.outOfRange) {
       hint = 'Move closer to the pack and keep it powered.';
     } else {
@@ -685,7 +756,24 @@ class _CaptureScreenState extends State<CaptureScreen>
               ),
             ),
             const SizedBox(height: 26),
-            FilledButton(onPressed: _startScan, child: const Text('Try again')),
+            // A permanently denied permission cannot be fixed by trying again;
+            // the only route is the OS app settings. Offer that action where the
+            // failure is stated, not after a retry that will fail identically.
+            if (permissionDenied) ...[
+              FilledButton.icon(
+                onPressed: () {
+                  unawaited(_openSettings());
+                },
+                icon: const Icon(Icons.settings_rounded),
+                label: const Text('Open settings'),
+              ),
+              const SizedBox(height: 4),
+              OutlinedButton(
+                onPressed: _startScan,
+                child: const Text('Try again'),
+              ),
+            ] else
+              FilledButton(onPressed: _startScan, child: const Text('Try again')),
             const SizedBox(height: 4),
             TextButton(
               onPressed: () => Navigator.of(context).maybePop(),

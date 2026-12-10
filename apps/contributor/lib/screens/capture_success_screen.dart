@@ -214,6 +214,14 @@ class _CaptureSuccessScreenState extends State<CaptureSuccessScreen> {
                     label: 'Payload',
                     value: '${contribution.encodedBytes()} bytes',
                   ),
+                  // A frame that could not be decoded is kept in the raw
+                  // evidence but is not a sample. If any exist, say so here
+                  // instead of leaving the count unread.
+                  if ((widget.outcome.session?.undecodedCellFrames ?? 0) > 0)
+                    DetailRow(
+                      label: 'Frames without cell data',
+                      value: '${widget.outcome.session!.undecodedCellFrames}',
+                    ),
                 ],
               ),
             ),

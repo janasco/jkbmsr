@@ -49,7 +49,8 @@ Future<void> main() async {
   // Android 13+ requires before anything can be shown. Best-effort: failures
   // are recorded in NotificationService.lastPushError and surfaced the next
   // time the user touches the notification switches.
-  if (NotificationService.instance.isFirebaseReady && await AuthStore.instance.hasToken()) {
+  if (NotificationService.instance.isFirebaseReady &&
+      await AuthStore.instance.hasToken()) {
     unawaited(NotificationService.instance.ensureRegistered());
   }
 
@@ -84,11 +85,21 @@ class _JKBMSRAppState extends State<JKBMSRApp> with WidgetsBindingObserver {
       if (context == null || (title == null && body == null)) return;
       JKBMSRToast.show(context, [title, body].whereType<String>().join(': '));
     });
+
+    // A tapped push must land where the alert is, not just foreground the app
+    // on whatever screen was last open. The listener also drains the message
+    // that launched a terminated process.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      NotificationService.instance.listenForNotificationTaps((target) {
+        jkbmsrRouter.go(target.route);
+      });
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(NotificationService.instance.stopListeningForNotificationTaps());
     super.dispose();
   }
 
@@ -97,7 +108,8 @@ class _JKBMSRAppState extends State<JKBMSRApp> with WidgetsBindingObserver {
     // paused: backgrounded. inactive covers the transient iOS state (e.g. a
     // call/notification overlay) too, which is fine — enforceIdleTimeout
     // only actually signs out once idleTimeout has genuinely elapsed.
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
       AuthStore.instance.recordBackgrounded();
     } else if (state == AppLifecycleState.resumed) {
       _handleResume();

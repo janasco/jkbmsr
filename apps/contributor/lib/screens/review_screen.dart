@@ -105,6 +105,17 @@ class _ReviewScreenState extends State<ReviewScreen> {
 
   ContributionSelection get _selection => ContributionSelection(_included);
 
+  /// Whether the offline file path is honest for the current failure.
+  ///
+  /// A `400` document is unreadable, and a `413` document is larger than the
+  /// server's 256 KB cap, so the same bytes exported to a file would fail the
+  /// same way. Neither may offer an export that cannot work.
+  bool get _exportOffered {
+    final kind = _failure?.kind;
+    return kind != SubmitFailureKind.invalid &&
+        kind != SubmitFailureKind.tooLarge;
+  }
+
   /// The payload as it would be sent: consent stamped, serial applied, then
   /// the switched-off fields omitted.
   Contribution get _effective => widget.contribution
@@ -365,10 +376,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     : const Text(ReviewStrings.submit),
               ),
               const SizedBox(height: 8),
-              // A 400 means these exact bytes were unreadable, so exporting
+              // A 400 means these exact bytes were unreadable, and a 413 means
+              // they exceed the same 256 KB cap the file would, so exporting
               // them as a later send is not a fallback. Every other failure
               // keeps the file path.
-              if (_failure?.kind != SubmitFailureKind.invalid) ...[
+              if (_exportOffered) ...[
                 OutlinedButton.icon(
                   onPressed: _busy == _BusyAction.none ? _onExportPressed : null,
                   icon: const Icon(Icons.ios_share_rounded),
@@ -535,10 +547,13 @@ class _FailureCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 8),
-            // A 400 means the server could not read the document at all, so the
-            // same bytes exported to a file would be refused later too. The
-            // export fallback is only honest for transport and server failures.
-            if (failure.kind != SubmitFailureKind.invalid)
+            // A 400 means the server could not read the document at all, and a
+            // 413 means it is larger than the same 256 KB cap any file would
+            // be, so the same bytes exported to a file would be refused later
+            // too. The export fallback is only honest for transport and server
+            // failures.
+            if (failure.kind != SubmitFailureKind.invalid &&
+                failure.kind != SubmitFailureKind.tooLarge)
               Text(
                 SubmitStrings.exportHint,
                 style: theme.textTheme.bodySmall

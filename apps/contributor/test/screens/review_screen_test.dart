@@ -256,6 +256,31 @@ void main() {
     );
   });
 
+  testWidgets('a 413 offers no export, because the file would exceed the same cap',
+      (WidgetTester tester) async {
+    final uploader = ContributionUploader(
+      client: MockClient((_) async => http.Response('{"error":"too large"}', 413)),
+    );
+
+    await _pumpReview(tester, uploader: uploader);
+    await tester.tap(find.widgetWithText(FilledButton, ReviewStrings.submit));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(SubmitStrings.failureMessage(
+        const SubmitFailure(kind: SubmitFailureKind.tooLarge),
+      )),
+      findsOneWidget,
+    );
+    // The export writes the same bytes to a file, so it cannot be smaller than
+    // the 256 KB the server already refused.
+    expect(find.text(SubmitStrings.exportHint), findsNothing);
+    expect(
+      find.widgetWithText(OutlinedButton, SubmitStrings.exportButton),
+      findsNothing,
+    );
+  });
+
   testWidgets(
       'a 5xx failure is saved, and a fresh store reads the payload and code back',
       (WidgetTester tester) async {

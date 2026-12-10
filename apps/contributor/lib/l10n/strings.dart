@@ -154,6 +154,33 @@ abstract final class CaptureStrings {
       'The pack reported no cell voltages. Check the balance wires and that the '
       'pack is switched on, then try again.';
 
+  /// Some frames carried cells and some carried none. The series is not one
+  /// coherent pack window, so it cannot be donated as if it were.
+  static const String someZeroCellSamples =
+      'Some cell-info frames reported no cell voltages while others did, so '
+      'this capture is incomplete. Check the balance wires and that the pack is '
+      'switched on, then try again.';
+
+  /// Every frame carried cells, but the count changed during the window. Naming
+  /// both counts is what makes the message actionable.
+  static String inconsistentCellWidths(int first, int second) =>
+      'The number of cells changed during the capture (saw $first and $second '
+      'cells), so this capture cannot be used. Check the balance wires, then '
+      'try again.';
+
+  /// A frame was stored as raw bytes but could not be decoded into a sample.
+  /// Included beside the reason so the parity failure is never unexplained.
+  static String undecodedFrames(int count) => count == 1
+      ? '1 cell-info frame could not be decoded.'
+      : '$count cell-info frames could not be decoded.';
+
+  /// The notification stream ended, or delivered nothing for several seconds,
+  /// before the collection window finished. The link stopped; the pack did not
+  /// necessarily.
+  static const String linkStopped =
+      'The link to your JK-BMS stopped during the capture, so this capture is '
+      'incomplete. Keep the pack powered and nearby, then try again.';
+
   /// Turns a [BleCaptureFailureKind] into the sentence the user sees.
   static String captureFailure(BleCaptureFailureKind kind) {
     switch (kind) {
@@ -261,7 +288,8 @@ abstract final class SubmitStrings {
             'problem in the app, so please try again after updating it.';
       case SubmitFailureKind.tooLarge:
         return 'This contribution is larger than the 256 KB the server '
-            'accepts. Export a copy as a file instead.';
+            'accepts, so it cannot be sent as it stands. Switch off some fields '
+            'on this screen to make it smaller, or capture a shorter session.';
       case SubmitFailureKind.unsupportedMediaType:
         return 'The server refused the upload format. Export a copy as a file '
             'instead.';

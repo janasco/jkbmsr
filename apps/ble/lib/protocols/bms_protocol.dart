@@ -675,7 +675,7 @@ class BmsProtocolHelper {
       return BmsStatus(
         brand: BmsBrand.jkbms,
         modelName: 'JK-BMS',
-        soc: data[141 + off2],
+        soc: data[141 + off2].clamp(0, 100),
         totalVoltage: totalVoltage,
         currentA: currentA,
         powerW: totalVoltage * currentA,

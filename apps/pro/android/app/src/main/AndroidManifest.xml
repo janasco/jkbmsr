@@ -27,10 +27,15 @@
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="30" />
+    <!-- The session JWT lives in SharedPreferences, so an Android Auto Backup
+         restore onto another device would carry a live session with it and
+         bypass both the idle lock and the biometric prompt. This app's data is
+         not backup-worthy; keep it on the device that signed in. -->
     <application
         android:label="JK BMS Remote"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false">
         <!-- Default channel/icon/color for FCM notification-payload messages
              when the app is backgrounded or terminated. -->
         <meta-data

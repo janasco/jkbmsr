@@ -1,9 +1,61 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_client.dart';
+
+/// Where a tapped notification should take the user.
+class NotificationTarget {
+  final String? deviceId;
+  final String? alertId;
+
+  const NotificationTarget({this.deviceId, this.alertId});
+
+  /// `/alerts` is account-wide; a device id is carried along as context. A
+  /// push that names only a gateway is about that gateway, so it opens the
+  /// dashboard. The app shell merges the device id into routes that accept it.
+  String get route {
+    final device = deviceId;
+    final encodedDevice =
+        device == null || device.isEmpty ? null : Uri.encodeComponent(device);
+    if (alertId != null && alertId!.isNotEmpty) {
+      return encodedDevice == null
+          ? '/alerts'
+          : '/alerts?deviceId=$encodedDevice';
+    }
+    if (encodedDevice != null) {
+      return '/dashboard?deviceId=$encodedDevice';
+    }
+    return '/alerts';
+  }
+}
+
+/// Reads the two identifiers the backend puts in an alert push. Missing data
+/// returns null rather than a guessed destination.
+NotificationTarget? notificationTargetFor(Map<String, dynamic> data) {
+  String? read(String camel, String snake) {
+    final direct = data[camel];
+    if (direct is String && direct.trim().isNotEmpty) return direct.trim();
+    final alternate = data[snake];
+    if (alternate is String && alternate.trim().isNotEmpty) {
+      return alternate.trim();
+    }
+    return null;
+  }
+
+  final deviceId = read('deviceId', 'device_id');
+  final alertId = read('alertId', 'alert_id');
+  final type = '${data['type'] ?? ''}'.toLowerCase();
+  final isAlert = alertId != null || type.contains('alert');
+  if (deviceId == null && !isAlert) return null;
+  return NotificationTarget(
+    deviceId: deviceId,
+    // An alert-typed push without an id still belongs on the alerts screen.
+    alertId: isAlert ? (alertId ?? '') : null,
+  );
+}
 
 /// Runs in a separate background isolate for messages received while the app
 /// is backgrounded or terminated. The OS already renders the system
@@ -55,7 +107,8 @@ class NotificationService {
       _firebaseReady = true;
       _firebaseInitError = null;
     } catch (e) {
-      debugPrint('JKBMSR: Firebase is not configured yet, push notifications are disabled ($e)');
+      debugPrint(
+          'JKBMSR: Firebase is not configured yet, push notifications are disabled ($e)');
       _firebaseReady = false;
       _firebaseInitError = 'Firebase is not configured ($e)';
     }
@@ -103,7 +156,8 @@ class NotificationService {
         if (!_refreshListenerAttached) {
           _refreshListenerAttached = true;
           // ignore: deprecated_member_use
-          FirebaseMessaging.instance.onTokenRefresh.listen(_syncTokenWithBackend);
+          FirebaseMessaging.instance.onTokenRefresh
+              .listen(_syncTokenWithBackend);
         }
         _lastPushError = null;
       } else {
@@ -169,6 +223,52 @@ class NotificationService {
   /// FirebaseMessaging without an initialized app would throw.
   Stream<RemoteMessage>? get onForegroundMessage =>
       _firebaseReady ? FirebaseMessaging.onMessage : null;
+
+  /// Messages that opened the app from a background push. Null when Firebase
+  /// isn't configured, matching [onForegroundMessage].
+  Stream<RemoteMessage>? get onMessageOpenedApp =>
+      debugOpenedAppStream ??
+      (_firebaseReady ? FirebaseMessaging.onMessageOpenedApp : null);
+
+  /// The message that launched a terminated app, if any.
+  Future<RemoteMessage?> getInitialMessage() async {
+    if (debugInitialMessage != null) return debugInitialMessage;
+    if (!_firebaseReady) return null;
+    return FirebaseMessaging.instance.getInitialMessage();
+  }
+
+  @visibleForTesting
+  static Stream<RemoteMessage>? debugOpenedAppStream;
+
+  @visibleForTesting
+  static RemoteMessage? debugInitialMessage;
+
+  StreamSubscription<RemoteMessage>? _openedAppSubscription;
+
+  /// Subscribes to both ways a push can open the app: one already delivered
+  /// while backgrounded, and the message that started a terminated process.
+  /// Without these, tapping a critical-alert notification only foregrounded
+  /// the app wherever it happened to be.
+  Future<void> listenForNotificationTaps(
+    void Function(NotificationTarget target) onTarget,
+  ) async {
+    await _openedAppSubscription?.cancel();
+    _openedAppSubscription = onMessageOpenedApp?.listen((message) {
+      final target = notificationTargetFor(message.data);
+      if (target != null) onTarget(target);
+    });
+
+    final initial = await getInitialMessage();
+    if (initial != null) {
+      final target = notificationTargetFor(initial.data);
+      if (target != null) onTarget(target);
+    }
+  }
+
+  Future<void> stopListeningForNotificationTaps() async {
+    await _openedAppSubscription?.cancel();
+    _openedAppSubscription = null;
+  }
 
   /// Called at launch for a signed-in user: asks for the OS notification
   /// permission and registers the FCM token. The permission used to be

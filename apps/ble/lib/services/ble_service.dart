@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import '../models/bms_models.dart';
@@ -10,6 +11,7 @@ import 'ble_adapter.dart';
 import 'bluetooth_on.dart';
 import 'detection_engine.dart';
 import 'logbook_store.dart';
+import 'security_service.dart';
 
 /// Maps the BLE package's adapter state onto the app's own vocabulary.
 ///
@@ -153,6 +155,44 @@ class BleBmsService {
   BmsBrand? _debugConnectedBrand;
   bool? _debugHasLiveData;
 
+  // ---- Test-only observation for the parameter editor ----
+  // Each JK request beeps the hardware, so a parameter write must be followed
+  // by exactly one explicit settings read, and the editor must be able to tell
+  // when a snapshot has arrived. There is no radio on the test VM, so these
+  // expose the request count, the written value and a way to publish a
+  // snapshot without inventing a fake BLE stack.
+  @visibleForTesting
+  int debugSettingsRequestCount = 0;
+
+  /// When non-null, [writeParameter] records the write and returns this value
+  /// without touching a radio. Tests only; production leaves it null.
+  @visibleForTesting
+  bool? debugParameterWriteSucceeds;
+
+  @visibleForTesting
+  String? debugLastParameterWriteId;
+
+  @visibleForTesting
+  double? debugLastParameterWriteValue;
+
+  /// Test-only: publishes a settings snapshot the way a decoded settings frame
+  /// would, so the editor's confirmation state can be driven deterministically.
+  @visibleForTesting
+  void debugPublishSettings(Map<String, double> values) => _mergeSettings(values);
+
+  /// Test-only: puts the service in the JK fallback-poll state with a bound
+  /// write characteristic, so a test can observe the periodic requests the
+  /// background pause is supposed to stop.
+  @visibleForTesting
+  void debugStartJkFallbackPolling(String deviceId) {
+    _connectedDeviceId = deviceId;
+    _connectedBrand = BmsBrand.jkbms;
+    _writeWithoutResponse = true;
+    _writeServiceUuid = BmsProtocolHelper.jkBmsServiceUuid;
+    _writeCharacteristicUuid = BmsProtocolHelper.jkBmsCharUuid;
+    _startJkPolling();
+  }
+
   /// Test-only. Forces the connection-facing getters so widget tests can
   /// exercise the write path without a real BLE stack. Never call from app
   /// code; see [debugResetConnectionState].
@@ -194,6 +234,10 @@ class BleBmsService {
     _debugIsConnected = null;
     _debugConnectedBrand = null;
     _debugHasLiveData = null;
+    debugSettingsRequestCount = 0;
+    debugParameterWriteSucceeds = null;
+    debugLastParameterWriteId = null;
+    debugLastParameterWriteValue = null;
   }
 
   /// Test-only: forces the scan-facing state so widget tests can present the
@@ -882,6 +926,76 @@ class BleBmsService {
   // Brand telemetry loop selection + JK02 silent-stream session
   //--------------------------------------------------------------------
 
+  /// True while the app is not in the foreground. Every JK register request
+  /// makes the hardware beep, so the periodic loop is cancelled rather than
+  /// left running while there is no screen to update.
+  bool _appBackgrounded = false;
+
+  /// Reacts to the app moving between foreground and background.
+  ///
+  /// [AppLifecycleState.paused] cancels the poll, handshake and stream
+  /// watchdog timers; [AppLifecycleState.resumed] restarts the same loop and
+  /// asks for a fresh frame immediately instead of waiting out an interval.
+  /// Inactive/hidden are deliberately ignored: pulling down the notification
+  /// shade briefly reports inactive and must not silence a live dashboard.
+  void handleAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused:
+        _pauseForegroundWork();
+        break;
+      case AppLifecycleState.resumed:
+        _resumeForegroundWork();
+        break;
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        break;
+    }
+  }
+
+  void _pauseForegroundWork() {
+    _appBackgrounded = true;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _jkHandshakeTimer?.cancel();
+    _jkHandshakeTimer = null;
+    _jkStreamWatchdog?.cancel();
+    _jkStreamWatchdog = null;
+    _probeTimer?.cancel();
+    _probeTimer = null;
+  }
+
+  void _resumeForegroundWork() {
+    if (!_appBackgrounded) return;
+    _appBackgrounded = false;
+    if (!isConnected || _connectedBrand == BmsBrand.unknown) return;
+
+    // A probe in progress is its own loop; resume it rather than mixing in a
+    // telemetry request that belongs to a different candidate.
+    if (_probeCandidates != null) {
+      _probeStep();
+      return;
+    }
+
+    if (_connectedBrand == BmsBrand.jkbms) {
+      if (_jkHandshakeComplete) {
+        // Fallback hardware polls explicitly; this also requests immediately.
+        _startJkPolling();
+      } else {
+        // Auto-stream session: a single cell-info request restarts the stream,
+        // and the watchdog is re-armed in case it does not.
+        _writeCommand(BmsProtocolHelper.buildJk02Command(
+            BmsProtocolHelper.jk02CommandCellInfo));
+        _onJkCellFrameReceived();
+      }
+      return;
+    }
+
+    _requestLiveFrame();
+    _pollTimer = Timer.periodic(
+        const Duration(milliseconds: 1500), (_) => _requestLiveFrame());
+  }
+
   /// Starts the right telemetry loop for [brand] after connect/probe.
   /// JK-BMS uses the official one-time handshake + passive auto-stream
   /// (silent); every other brand keeps the explicit request polling.
@@ -981,6 +1095,7 @@ class BleBmsService {
   /// Requests a fresh settings dump from the connected BMS. Brands without
   /// a verified settings-frame read are no-ops (they stay editor-disabled).
   void requestSettings() {
+    debugSettingsRequestCount++;
     switch (_connectedBrand) {
       case BmsBrand.jkbms:
         // 0x96 is the settings-register read — the hardware beeps once per
@@ -1015,6 +1130,11 @@ class BleBmsService {
   /// using the parameter's verified write register + encode factors. The
   /// frame bytes mirror the syssi/esphome-*-bms write path byte-for-byte.
   Future<bool> writeParameter(BmsParameter parameter, double value) {
+    if (debugParameterWriteSucceeds != null) {
+      debugLastParameterWriteId = parameter.id;
+      debugLastParameterWriteValue = value;
+      return Future.value(debugParameterWriteSucceeds);
+    }
     if (_writeCharacteristicUuid == null) return Future.value(false);
     switch (_connectedBrand) {
       case BmsBrand.jkbms:
@@ -1525,7 +1645,15 @@ class BleBmsService {
   /// sets charge+discharge together in one write — pass the other switch's
   /// current desired state so it isn't clobbered.
   Future<bool> toggleSwitch(String switchType, bool enable, String pin, {bool? peerMosEnabled}) async {
-    _addLog("Sending switch toggle: $switchType -> ${enable ? 'ON' : 'OFF'} (PIN verified)");
+    // Verify the control PIN here as well as in the screen. This used to log
+    // "(PIN verified)" unconditionally while never reading the pin it was
+    // handed, which put a check in the diagnostics log that had not happened.
+    final pinOk = await SecurityService().verifyPin(pin);
+    if (!pinOk) {
+      _addLog("Switch toggle refused: the control PIN did not verify.");
+      return false;
+    }
+    _addLog("Sending switch toggle: $switchType -> ${enable ? 'ON' : 'OFF'}");
     if (_writeCharacteristicUuid == null) {
       _addLog("Error: No write characteristic available. Ensure BMS is connected.");
       return false;

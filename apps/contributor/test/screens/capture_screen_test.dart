@@ -25,9 +25,16 @@ const _device = BleScanResult(
 );
 
 class FakeCaptureController implements CaptureController {
-  FakeCaptureController({this.returnSuccess = true, this.scanErrors = const []});
+  FakeCaptureController({
+    this.returnSuccess = true,
+    this.scanErrors = const [],
+    this.supported = true,
+  });
 
   final bool returnSuccess;
+
+  /// Whether the platform reports Bluetooth LE support.
+  final bool supported;
 
   /// One entry per `scan()` call: the object the scan stream errors with, or
   /// null for a successful scan. Lets a test script "fails once, then works".
@@ -35,7 +42,7 @@ class FakeCaptureController implements CaptureController {
   int scanCalls = 0;
 
   @override
-  Future<bool> isSupported() async => true;
+  Future<bool> isSupported() async => supported;
 
   @override
   Stream<List<BleScanResult>> scan({Duration timeout = const Duration(seconds: 1)}) {
@@ -141,6 +148,76 @@ class _CancelOnStopController implements CaptureController {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     return CaptureOutcome.stopped();
+  }
+}
+
+/// A capture that records whether it observed the cancel flag, so leaving the
+/// screen can be proved to stop the window rather than leave it running.
+class _ObservingCaptureController implements CaptureController {
+  final Completer<void> cancelled = Completer<void>();
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Stream<List<BleScanResult>> scan({Duration timeout = const Duration(seconds: 1)}) =>
+      Stream.value(const [_device]);
+
+  @override
+  Future<CaptureOutcome> capture(
+    BleScanResult device, {
+    Duration duration = CaptureService.defaultDuration,
+    Duration handshakeTimeout = CaptureService.defaultHandshakeTimeout,
+    bool includeSerial = false,
+    required AppProvenance app,
+    bool Function()? isCancelled,
+    void Function(CaptureProgress progress)? onProgress,
+  }) async {
+    onProgress?.call(const CaptureProgress(
+      status: 'Capturing telemetry…',
+      fragmentCount: 1,
+      frameCount: 1,
+      sampleCount: 0,
+    ));
+    while (!(isCancelled?.call() ?? false)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    if (!cancelled.isCompleted) cancelled.complete();
+    return CaptureOutcome.stopped();
+  }
+}
+
+/// A scan that stays open until the test closes it, so "Scan again" can be
+/// observed while scanning is genuinely in progress.
+class _SlowScanController implements CaptureController {
+  final StreamController<List<BleScanResult>> _scan =
+      StreamController<List<BleScanResult>>();
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Stream<List<BleScanResult>> scan({Duration timeout = const Duration(seconds: 1)}) =>
+      _scan.stream;
+
+  @override
+  Future<CaptureOutcome> capture(
+    BleScanResult device, {
+    Duration duration = CaptureService.defaultDuration,
+    Duration handshakeTimeout = CaptureService.defaultHandshakeTimeout,
+    bool includeSerial = false,
+    required AppProvenance app,
+    bool Function()? isCancelled,
+    void Function(CaptureProgress progress)? onProgress,
+  }) async {
+    return CaptureOutcome.failure('not used');
+  }
+
+  Future<void> finish() async {
+    if (!_scan.isClosed) {
+      _scan.add(const [_device]);
+      await _scan.close();
+    }
   }
 }
 
@@ -496,6 +573,64 @@ void main() {
     expect(find.text(ScanStrings.scanFailure(BleScanFailureKind.other)), findsOneWidget);
     expect(find.textContaining('weird'), findsNothing);
     expect(find.text('Try again'), findsOneWidget);
+  });
+
+  testWidgets('a device without Bluetooth LE shows the unsupported copy and never scans',
+      (WidgetTester tester) async {
+    final controller = FakeCaptureController(supported: false);
+    await tester.pumpWidget(MaterialApp(home: CaptureScreen(controller: controller)));
+
+    await tester.tap(find.text('Scan for JK-BMS'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(ScanStrings.scanFailure(BleScanFailureKind.unsupported)),
+      findsOneWidget,
+    );
+    // The device can never scan, so the app must not start a scan it knows must
+    // fail (or tell the user that trying again is safe).
+    expect(controller.scanCalls, 0);
+    expect(find.textContaining('trying again is safe'), findsNothing);
+  });
+
+  testWidgets('leaving the screen mid-capture cancels the running capture',
+      (WidgetTester tester) async {
+    final controller = _ObservingCaptureController();
+    await tester.pumpWidget(MaterialApp(home: CaptureScreen(controller: controller)));
+
+    await tester.tap(find.text('Scan for JK-BMS'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('JK_B2A24S15P'));
+    await tester.pump();
+    expect(find.text('Stop early'), findsOneWidget);
+
+    // Pop/destroy the screen the way the system back gesture does.
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox())));
+
+    // The controller's poll is a fake-async timer, so advance the test clock
+    // rather than the real one.
+    for (var i = 0; i < 20 && !controller.cancelled.isCompleted; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(controller.cancelled.isCompleted, isTrue,
+        reason: 'dispose must set the capture cancel flag');
+  });
+
+  testWidgets('Scan again is not offered while a scan is still running',
+      (WidgetTester tester) async {
+    final controller = _SlowScanController();
+    await tester.pumpWidget(MaterialApp(home: CaptureScreen(controller: controller)));
+
+    await tester.tap(find.text('Scan for JK-BMS'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Scan again'), findsNothing,
+        reason: 'restarting a running scan is what left the first wait hanging');
+
+    await tester.runAsync(controller.finish);
+    await tester.pumpAndSettle();
+    expect(find.text('Scan again'), findsOneWidget);
   });
 }
 

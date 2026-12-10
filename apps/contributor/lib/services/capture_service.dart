@@ -84,6 +84,30 @@ class Jk02FrameAccumulator {
   }
 }
 
+/// Why a set of decoded cell-info samples cannot be donated, or [none] when the
+/// capture is consistent and non-empty.
+///
+/// A sample with a different number of cells than the others is not a smaller
+/// pack: it means the sense harness changed mid-window (a wire dropped, a cell
+/// was skipped) or a frame was decoded against the wrong layout. Either way the
+/// series would fail the server's cell-width and sample/frame parity checks, so
+/// it is refused here while the user can still fix the wiring.
+enum CellWidthProblem {
+  none,
+
+  /// No samples at all (handled earlier as [CaptureStrings.noCellInfo]).
+  noSamples,
+
+  /// Every sample reported zero cells (a bench pack or the sense harness off).
+  allZeroCells,
+
+  /// Some samples reported cells and some reported none.
+  someZeroCells,
+
+  /// Every sample reported cells, but the count changed during the window.
+  inconsistentWidths,
+}
+
 /// Live progress of a capture, for the status line.
 class CaptureProgress {
   final String status;
@@ -91,11 +115,17 @@ class CaptureProgress {
   final int frameCount;
   final int sampleCount;
 
+  /// Cell-info frames that were stored as raw bytes but produced no sample.
+  /// Surfaced so a capture can never finish with an undecoded frame that
+  /// nothing ever read.
+  final int undecodedCellFrames;
+
   const CaptureProgress({
     required this.status,
     required this.fragmentCount,
     required this.frameCount,
     required this.sampleCount,
+    this.undecodedCellFrames = 0,
   });
 }
 
@@ -159,11 +189,32 @@ class Jk02CaptureSession {
   /// Whether any sample carries a per-cell voltage.
   ///
   /// A frame can be valid and still report nothing per cell, which is what a
-  /// bench pack or a disconnected sense harness looks like. The caller uses this
-  /// to refuse an empty capture; it is a pure decision so it can be tested
-  /// against real donated bytes on the host.
+  /// bench pack or a disconnected sense harness looks like. This remains the
+  /// narrow "is there any cell data at all" predicate (and is pinned against
+  /// real donated bytes), but it is no longer the capture's gate: one good frame
+  /// is not a coherent series. See [cellWidthProblem].
   static bool hasAnyCellVoltage(Iterable<BmsStatus> samples) =>
       samples.any((sample) => sample.cells.isNotEmpty);
+
+  /// Returns the reason [samples] cannot form one coherent telemetry series, or
+  /// [CellWidthProblem.none] when every sample carries the same non-zero number
+  /// of cells.
+  ///
+  /// The previous rule only required *one* good frame. A capture where the
+  /// sense harness drops after a single frame was therefore accepted, and then
+  /// failed triage on cell-width consistency or sample/frame parity. This is
+  /// the same decision applied before the payload is built, so the user hears
+  /// it while there is still a wire to check.
+  static CellWidthProblem cellWidthProblem(Iterable<BmsStatus> samples) {
+    final widths = samples.map((sample) => sample.cells.length).toList(growable: false);
+    if (widths.isEmpty) return CellWidthProblem.noSamples;
+
+    final nonEmpty = widths.where((width) => width > 0).toList(growable: false);
+    if (nonEmpty.isEmpty) return CellWidthProblem.allZeroCells;
+    if (nonEmpty.length != widths.length) return CellWidthProblem.someZeroCells;
+    if (nonEmpty.toSet().length != 1) return CellWidthProblem.inconsistentWidths;
+    return CellWidthProblem.none;
+  }
   final List<int> statusOffsetsMs = [];
 
   Map<String, double>? settingsValues;
@@ -329,6 +380,15 @@ class CaptureService implements CaptureController {
   /// being sent and the devices do answer it.
   static const Duration defaultLogbookTimeout = Duration(seconds: 5);
 
+  /// How long the notification stream may stay silent during the collection
+  /// window before the link is treated as gone.
+  ///
+  /// The window used to look only at the clock: a link that died five seconds
+  /// into a thirty-second window still submitted five seconds as if it were a
+  /// complete capture. A healthy pack streams several frames a second, so a
+  /// multi-second gap means the transport is no longer delivering samples.
+  static const Duration defaultStreamSilenceTimeout = Duration(seconds: 5);
+
   static const Duration _pollInterval = Duration(milliseconds: 50);
 
   @override
@@ -353,6 +413,7 @@ class CaptureService implements CaptureController {
     Duration duration = defaultDuration,
     Duration handshakeTimeout = defaultHandshakeTimeout,
     Duration logbookTimeout = defaultLogbookTimeout,
+    Duration streamSilenceTimeout = defaultStreamSilenceTimeout,
     bool includeSerial = false,
     required AppProvenance app,
     bool Function()? isCancelled,
@@ -361,9 +422,34 @@ class CaptureService implements CaptureController {
     final session = Jk02CaptureSession();
     BleSession? ble;
     StreamSubscription<List<int>>? subscription;
+
+    // A notification stream that ends (onDone) or errors is the link dying,
+    // not a quiet pack. The capture window used to look only at the clock, so a
+    // link that died five seconds into a thirty-second window submitted five
+    // seconds as a complete capture. These are set by the subscription and read
+    // by both the handshake and the collection loop.
+    var streamEnded = false;
+    Object? streamError;
+
+    CaptureOutcome linkStopped() {
+      _log('capture link stopped: the notification stream ended'
+          '${streamError == null ? '' : ' ($streamError)'}');
+      return CaptureOutcome.failure(
+        CaptureStrings.linkStopped,
+        failureKind: BleCaptureFailureKind.outOfRange,
+      );
+    }
+
     try {
       ble = await _transport.connect(device.id);
-      subscription = ble.notifications.listen(session.addFragment);
+      subscription = ble.notifications.listen(
+        session.addFragment,
+        onError: (Object error) {
+          streamError = error;
+          streamEnded = true;
+        },
+        onDone: () => streamEnded = true,
+      );
       session.start();
 
       onProgress?.call(_progress(session, 'Reading device info…'));
@@ -382,10 +468,12 @@ class CaptureService implements CaptureController {
           // reported as one.
           return CaptureOutcome.stopped();
         }
+        if (streamEnded) return linkStopped();
         await Future<void>.delayed(_pollInterval);
       }
       if (session.deviceInfo == null) {
         if (isCancelled?.call() ?? false) return CaptureOutcome.stopped();
+        if (streamEnded) return linkStopped();
         return CaptureOutcome.failure(CaptureStrings.noDeviceInfo);
       }
 
@@ -395,10 +483,21 @@ class CaptureService implements CaptureController {
 
       var cancelled = false;
       final deadline = DateTime.now().add(duration);
+      var lastFrameCount = session.frameCount;
+      var lastFrameAt = DateTime.now();
       while (DateTime.now().isBefore(deadline)) {
         if (isCancelled?.call() ?? false) {
           cancelled = true;
           break;
+        }
+        if (streamEnded) return linkStopped();
+        if (session.frameCount != lastFrameCount) {
+          lastFrameCount = session.frameCount;
+          lastFrameAt = DateTime.now();
+        } else if (DateTime.now().difference(lastFrameAt) >= streamSilenceTimeout) {
+          _log('no valid frame for ${streamSilenceTimeout.inMilliseconds}ms; '
+              'treating the link as stopped');
+          return linkStopped();
         }
         onProgress?.call(_progress(session, 'Capturing telemetry…'));
         await Future<void>.delayed(_pollInterval);
@@ -411,16 +510,56 @@ class CaptureService implements CaptureController {
             : CaptureOutcome.failure(CaptureStrings.noCellInfo);
       }
 
-      // Samples with no cells are not a donation. Two real captures arrived like
-      // this, every frame's cell region zero while the model and settings parsed,
-      // and they were stored as if they were data. Refusing here says so at the
-      // moment it can still be fixed: a sense harness, or a pack not switched on.
-      if (!Jk02CaptureSession.hasAnyCellVoltage(session.statuses)) {
+      // A coherent series is not "any frame had cells" but "every frame had
+      // the same, non-zero number of cells". One good frame followed by a
+      // dropped sense harness used to pass here and then fail triage on
+      // cell-width consistency or sample/frame parity. Refuse it now, while the
+      // wiring can still be checked.
+      final widthProblem = Jk02CaptureSession.cellWidthProblem(session.statuses);
+      if (widthProblem != CellWidthProblem.none) {
         // If the user stopped before a usable sample arrived, this is a
         // cancellation rather than a verdict about the pack.
-        if (cancelled) return CaptureOutcome.stopped();
-        _log('every cell-info frame decoded with zero cells; refusing an empty capture');
-        return CaptureOutcome.failure(CaptureStrings.noCellVoltages);
+        if (cancelled && widthProblem == CellWidthProblem.allZeroCells) {
+          return CaptureOutcome.stopped();
+        }
+
+        // This count existed but nothing ever read it. A frame that cannot be
+        // decoded is exactly what makes the sample/frame parity check fail
+        // later, so it belongs in the log and in the message rather than in an
+        // unread field.
+        final undecoded = session.undecodedCellFrames;
+        if (undecoded > 0) {
+          _log('$undecoded cell-info frame(s) produced no sample');
+        }
+
+        final widths = session.statuses
+            .map((sample) => sample.cells.length)
+            .where((width) => width > 0)
+            .toSet()
+            .toList()
+          ..sort();
+        final baseMessage = switch (widthProblem) {
+          CellWidthProblem.allZeroCells => CaptureStrings.noCellVoltages,
+          CellWidthProblem.someZeroCells => CaptureStrings.someZeroCellSamples,
+          CellWidthProblem.inconsistentWidths =>
+            CaptureStrings.inconsistentCellWidths(widths.first, widths.last),
+          CellWidthProblem.none ||
+          CellWidthProblem.noSamples =>
+            CaptureStrings.noCellInfo,
+        };
+        final message = undecoded == 0
+            ? baseMessage
+            : '$baseMessage ${CaptureStrings.undecodedFrames(undecoded)}';
+        _log('refusing an inconsistent capture: $message');
+        return CaptureOutcome.failure(message);
+      }
+
+      // Surface the undecoded-frame count even on a capture whose decodable
+      // samples are consistent: the frames are still in the raw evidence, so a
+      // later reader must be able to see that they were not decoded silently.
+      if (session.undecodedCellFrames > 0) {
+        _log('${session.undecodedCellFrames} cell-info frame(s) produced no sample '
+            'but the decodable samples are consistent');
       }
 
       // The telemetry series is exactly what fell inside the capture window.
@@ -512,5 +651,6 @@ class CaptureService implements CaptureController {
         fragmentCount: session.fragmentCount,
         frameCount: session.frameCount,
         sampleCount: session.statuses.length,
+        undecodedCellFrames: session.undecodedCellFrames,
       );
 }

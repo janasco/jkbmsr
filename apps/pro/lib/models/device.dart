@@ -1,3 +1,5 @@
+import '../utils/server_time.dart';
+
 /// Data model representing a JKBMSR device.
 /// Maps exactly to the `/v1/dashboard/devices` response schema.
 class Device {
@@ -11,6 +13,10 @@ class Device {
   final double current;
   final String? firmwareVersion;
   final String lastSeen;
+  // The raw UTC timestamp behind [lastSeen]. `lastSeen` is server-rendered
+  // prose ("5 min ago") and cannot age on a screen left open, so freshness is
+  // computed from this locally (see utils/data_freshness.dart).
+  final DateTime? lastSeenAt;
   final String? latestFirmwareVersion;
   final String? latestFirmwareReleasedAt;
   final bool updateAvailable;
@@ -61,6 +67,7 @@ class Device {
     required this.current,
     this.firmwareVersion,
     required this.lastSeen,
+    this.lastSeenAt,
     this.latestFirmwareVersion,
     this.latestFirmwareReleasedAt,
     required this.updateAvailable,
@@ -89,18 +96,23 @@ class Device {
       current: (json['current'] as num? ?? 0).toDouble(),
       firmwareVersion: json['firmwareVersion'] as String?,
       lastSeen: json['lastSeen'] as String? ?? '',
+      lastSeenAt: parseServerUtc(json['lastSeenAt'] as String?),
       latestFirmwareVersion: json['latestFirmwareVersion'] as String?,
       latestFirmwareReleasedAt: json['latestFirmwareReleasedAt'] as String?,
       updateAvailable: json['updateAvailable'] as bool? ?? false,
       // `as num?` tolerates the API sending a double, and a missing key is
       // null rather than 0 — the UI must be able to tell "no countdown"
       // (never reported telemetry) from "due now" (0 seconds left).
-      expectedIntervalSeconds: (json['expectedIntervalSeconds'] as num?)?.toInt(),
-      secondsSinceLastTelemetry: (json['secondsSinceLastTelemetry'] as num?)?.toInt(),
-      secondsUntilNextExpectedCheckIn: (json['secondsUntilNextExpectedCheckIn'] as num?)?.toInt(),
+      expectedIntervalSeconds:
+          (json['expectedIntervalSeconds'] as num?)?.toInt(),
+      secondsSinceLastTelemetry:
+          (json['secondsSinceLastTelemetry'] as num?)?.toInt(),
+      secondsUntilNextExpectedCheckIn:
+          (json['secondsUntilNextExpectedCheckIn'] as num?)?.toInt(),
       isOwner: json['isOwner'] as bool? ?? true,
       ownerEmail: json['ownerEmail'] as String?,
-      dashboardTemplateMobile: json['dashboardTemplateMobile'] as String? ?? 'default',
+      dashboardTemplateMobile:
+          json['dashboardTemplateMobile'] as String? ?? 'default',
       subscriptionTierId: json['subscriptionTierId'] as String? ?? 'free',
       subscriptionTierLabel: json['subscriptionTierLabel'] as String? ?? 'Free',
       // `as num?` tolerates the API sending a double; a missing key is the
@@ -108,7 +120,8 @@ class Device {
       subscriptionTierIntervalSeconds:
           (json['subscriptionTierIntervalSeconds'] as num?)?.toInt() ?? 3600,
       subscriptionStatus: json['subscriptionStatus'] as String? ?? 'inactive',
-      subscriptionCurrentPeriodEnd: json['subscriptionCurrentPeriodEnd'] as String?,
+      subscriptionCurrentPeriodEnd:
+          json['subscriptionCurrentPeriodEnd'] as String?,
     );
   }
 
@@ -124,6 +137,7 @@ class Device {
       'current': current,
       'firmwareVersion': firmwareVersion,
       'lastSeen': lastSeen,
+      'lastSeenAt': lastSeenAt?.toIso8601String(),
       'latestFirmwareVersion': latestFirmwareVersion,
       'latestFirmwareReleasedAt': latestFirmwareReleasedAt,
       'updateAvailable': updateAvailable,

@@ -558,25 +558,51 @@ class _AlertsScreenState extends State<AlertsScreen>
 
   Future<void> _resolveSelected() async {
     if (_selected.isEmpty) return;
+    final ids = _selected.toList();
     setState(() => _clearingAll = true);
-    try {
-      var resolved = 0;
-      for (final id in _selected.toList()) {
+
+    var resolved = 0;
+    final failed = <String>{};
+    // Each id is independent. Aborting on the first failure used to leave the
+    // successful resolves invisible until a manual refresh, and the unchanged
+    // selection meant a retry re-hit alerts that no longer existed.
+    for (final id in ids) {
+      try {
         await _apiClient.resolveAlert(id);
         resolved++;
+      } catch (_) {
+        failed.add(id);
       }
-      _selected.clear();
-      _selectionMode = false;
+    }
+
+    if (mounted) {
+      setState(() {
+        _selected
+          ..clear()
+          ..addAll(failed);
+        _selectionMode = failed.isNotEmpty;
+      });
+    }
+
+    try {
       await _loadActiveAlerts();
-      if (!mounted) return;
+    } catch (_) {
+      // _loadActiveAlerts already reports its own failure; the resolve result
+      // below is still true and worth stating.
+    }
+
+    if (!mounted) return;
+    if (failed.isEmpty) {
       JKBMSRToast.show(
           context, 'Resolved $resolved alarm${resolved == 1 ? '' : 's'}.');
-    } catch (e) {
-      if (!mounted) return;
-      JKBMSRToast.show(context, friendlyErrorMessage(e), isError: true);
-    } finally {
-      if (mounted) setState(() => _clearingAll = false);
+    } else {
+      JKBMSRToast.show(
+        context,
+        '$resolved resolved, ${failed.length} failed.',
+        isError: true,
+      );
     }
+    if (mounted) setState(() => _clearingAll = false);
   }
 
   // Permanently removes one resolved alert. Deliberately separate from the

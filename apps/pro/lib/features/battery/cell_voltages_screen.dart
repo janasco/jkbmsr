@@ -6,8 +6,11 @@ import '../../widgets/shared/design_system/typography.dart';
 import '../../widgets/shared/design_system/components.dart';
 import '../../widgets/shared/design_system/cell_voltage_grid.dart';
 import '../../services/api_client.dart';
+import '../../models/device.dart';
 import '../../models/telemetry.dart';
+import '../../utils/data_freshness.dart';
 import '../../utils/error_messages.dart';
+import '../../widgets/shared/stale_data_notice.dart';
 import 'cell_insight.dart';
 import 'cell_detail.dart';
 import 'widgets/cell_detail_sheet.dart';
@@ -24,13 +27,19 @@ class CellVoltagesScreen extends StatefulWidget {
   State<CellVoltagesScreen> createState() => _CellVoltagesScreenState();
 }
 
-class _CellVoltagesScreenState extends State<CellVoltagesScreen> with WidgetsBindingObserver {
+class _CellVoltagesScreenState extends State<CellVoltagesScreen>
+    with WidgetsBindingObserver {
   final APIClient _apiClient = APIClient();
   bool _isLoading = true;
   List<CellVoltage> _cells = [];
+  Device? _device;
   String? _error;
   String? _resolvedDeviceId;
   Timer? _pollTimer;
+  // Re-evaluates the locally computed age even when a silent poll fails, so
+  // "Last update: 5 min ago" cannot sit there forever and the stale notice
+  // appears without waiting for a successful request.
+  Timer? _freshnessTimer;
   bool _batteryAnimationsEnabled = true;
 
   double _current = 0.0;
@@ -42,11 +51,15 @@ class _CellVoltagesScreenState extends State<CellVoltagesScreen> with WidgetsBin
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadCellData();
+    _freshnessTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _freshnessTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -56,7 +69,8 @@ class _CellVoltagesScreenState extends State<CellVoltagesScreen> with WidgetsBin
   // waiting out whatever's left of the last poll interval.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
       _pollTimer?.cancel();
       _pollTimer = null;
     } else if (state == AppLifecycleState.resumed) {
@@ -75,8 +89,10 @@ class _CellVoltagesScreenState extends State<CellVoltagesScreen> with WidgetsBin
     var intervalSeconds = 30;
     try {
       final config = await _apiClient.getDeviceConfig(deviceId);
-      intervalSeconds = (config['telemetryIntervalSeconds'] as num? ?? 30).toInt();
-      final animationsEnabled = config['batteryAnimationsEnabled'] as bool? ?? true;
+      intervalSeconds =
+          (config['telemetryIntervalSeconds'] as num? ?? 30).toInt();
+      final animationsEnabled =
+          config['batteryAnimationsEnabled'] as bool? ?? true;
       if (mounted) {
         setState(() => _batteryAnimationsEnabled = animationsEnabled);
       }
@@ -118,8 +134,12 @@ class _CellVoltagesScreenState extends State<CellVoltagesScreen> with WidgetsBin
 
       final details = await _apiClient.getDeviceDetails(targetId);
       final telemetry = details['telemetry'] as Telemetry;
+      // The device row carries lastSeenAt. Without it this screen has no way
+      // to tell fresh readings from a response replayed after a failed poll.
+      final device = details['device'] as Device?;
 
       setState(() {
+        _device = device;
         _cells = telemetry.cells;
         _current = telemetry.current;
         _balancing = telemetry.bms.balancing;
@@ -134,7 +154,8 @@ class _CellVoltagesScreenState extends State<CellVoltagesScreen> with WidgetsBin
         _error = friendlyErrorMessage(e);
         _isLoading = false;
       });
-      JKBMSRToast.show(context, _error ?? 'Failed to load cells', isError: true);
+      JKBMSRToast.show(context, _error ?? 'Failed to load cells',
+          isError: true);
     }
   }
 
@@ -239,10 +260,22 @@ class _CellVoltagesScreenState extends State<CellVoltagesScreen> with WidgetsBin
               const JKBMSREmptyState(
                 icon: Icons.battery_alert_outlined,
                 title: 'No cell telemetry data',
-                description: 'Gateway telemetry data is not currently returning cell voltage information.',
+                description:
+                    'Gateway telemetry data is not currently returning cell voltage information.',
               )
             ] else ...[
-              Text('Individual Cell Voltages', style: JKBMSRTypography.cardHeading),
+              Text('Individual Cell Voltages',
+                  style: JKBMSRTypography.cardHeading),
+              if (_device != null) ...[
+                const SizedBox(height: JKBMSRTokens.space4),
+                Text(
+                  'Last update: ${deviceAgeLabel(_device!)}',
+                  style: JKBMSRTypography.label
+                      .copyWith(color: context.colors.textMuted),
+                ),
+              ],
+              const SizedBox(height: JKBMSRTokens.space12),
+              if (_device != null) StaleDataNotice(device: _device!),
               // Above the grid, not below it: with 16 cells the grid is taller than
               // the screen, so an explanation after it is one nobody scrolls to.
               if (insight != null) ...[

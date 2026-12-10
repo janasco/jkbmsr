@@ -8,7 +8,7 @@ publish_to: 'none'
 # The Android build reads both from here (android/app/build.gradle.kts uses
 # flutter.versionName / flutter.versionCode), and lib/services/app_info.dart
 # mirrors it by hand for the payload's `app.version`.
-version: 1.0.19+20
+version: 1.0.20+21
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -56,6 +56,11 @@ dependencies:
   # install, which decides whether Play's in-app update flow applies at all.
   package_info_plus: ^10.2.2
   universal_ble: ^3.1.0
+  # Opens the OS app-settings page from the permission-denied error. A denied
+  # Bluetooth permission cannot be fixed by retrying, so the screen needs a real
+  # route to the only place it can be granted. See
+  # lib/screens/capture_screen.dart.
+  app_settings: ^9.1.0
 
 dev_dependencies:
   flutter_test:

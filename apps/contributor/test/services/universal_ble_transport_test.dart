@@ -397,6 +397,42 @@ void main() {
       expect(names, contains('JK_B2A24S15P'));
       expect(platform.stopScanCount, greaterThanOrEqualTo(1));
     });
+
+    test('a restart ends the previous scan promptly and its stale deadline '
+        'does not stop the new one', () async {
+      final platform = _FakeUniversalBlePlatform(scanDevices: [_jkDevice()]);
+      UniversalBle.setInstance(platform);
+      final transport = UniversalBleTransport(
+        availability: () async => AvailabilityState.poweredOn,
+        log: (_) {},
+      );
+
+      final firstDone = Completer<void>();
+      transport
+          .scan(timeout: const Duration(milliseconds: 300))
+          .listen((_) {}, onError: (_) {}, onDone: firstDone.complete);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(firstDone.isCompleted, isFalse);
+
+      final secondDone = Completer<void>();
+      final secondDevices = <List<BleScanResult>>[];
+      transport
+          .scan(timeout: const Duration(milliseconds: 600))
+          .listen(secondDevices.add, onError: (_) {}, onDone: secondDone.complete);
+
+      // The restart must end the old stream, not leave it waiting for a
+      // subscription that was already cancelled.
+      await firstDone.future.timeout(const Duration(milliseconds: 150));
+
+      // Past the first scan's original 300 ms deadline, the second must still
+      // be alive and still receiving devices.
+      await Future<void>.delayed(const Duration(milliseconds: 360));
+      expect(secondDone.isCompleted, isFalse,
+          reason: 'the previous scan timer must not end the new scan');
+      expect(secondDevices.expand((e) => e), isNotEmpty);
+
+      await secondDone.future.timeout(const Duration(seconds: 2));
+    });
   });
 
   group('UniversalBleTransport.connect', () {

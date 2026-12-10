@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../models/bms_models.dart';
 import '../models/bms_parameter.dart';
@@ -31,6 +33,41 @@ class _BmsParametersScreenState extends State<BmsParametersScreen> {
 
   final Set<String> _unlockedIds = {};
   final Set<String> _savingIds = {};
+
+  /// Rows whose write was accepted by the radio but not yet confirmed by a
+  /// settings frame. A GATT write only proves the bytes left the phone; a BMS
+  /// that rejected the value looks identical until it reports the register
+  /// back, so these rows must not read as successful.
+  final Set<String> _awaitingConfirmationIds = {};
+  final Set<String> _unconfirmedIds = {};
+  Timer? _confirmationTimer;
+  StreamSubscription<BmsSettingsSnapshot>? _settingsSub;
+
+  static const Duration _confirmationWindow = Duration(seconds: 5);
+
+  @override
+  void initState() {
+    super.initState();
+    // A settings snapshot is the BMS's own report of every register, so its
+    // arrival confirms whatever this screen last sent.
+    _settingsSub = _bleService.settingsStream.listen((_) {
+      if (!mounted) return;
+      _confirmationTimer?.cancel();
+      _confirmationTimer = null;
+      if (_awaitingConfirmationIds.isEmpty && _unconfirmedIds.isEmpty) return;
+      setState(() {
+        _awaitingConfirmationIds.clear();
+        _unconfirmedIds.clear();
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _settingsSub?.cancel();
+    _confirmationTimer?.cancel();
+    super.dispose();
+  }
 
   List<BmsParameter>? get _parameters {
     final brand = _bleService.connectedBrand;
@@ -67,51 +104,136 @@ class _BmsParametersScreenState extends State<BmsParametersScreen> {
 
   Future<void> _editParameter(BmsParameter p) async {
     final current = _bleService.currentSettings.valueFor(p);
-    final controller = TextEditingController(
-      text: current == null ? '' : _formatValue(p, current),
-    );
 
     if (p.type == BmsParameterType.choice) {
       await _showChoiceEditor(p, current);
       return;
     }
 
+    if (p.type == BmsParameterType.toggle) {
+      await _showToggleEditor(p, current);
+      return;
+    }
+
+    final controller = TextEditingController(
+      text: current == null ? '' : _formatValue(p, current),
+    );
+    String? errorText;
+
+    // The dialog must distinguish "cancelled" from "invalid": popping null for
+    // both closed the editor as if the user had backed out, so a comma decimal
+    // or an empty field silently did nothing.
     final entered = await showDialog<double>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(ctx).brightness == Brightness.dark ? const Color(0xFF131A20) : const Color(0xFFFFFFFF),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          p.label,
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: Theme.of(ctx).brightness == Brightness.dark ? const Color(0xFF131A20) : const Color(0xFFFFFFFF),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(
+            p.label,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+          ),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+            onSubmitted: (_) {
+              final parsed = _parseEnteredValue(controller.text);
+              if (parsed == null) {
+                setDialogState(() =>
+                    errorText = 'Enter a number, for example 3.65.');
+                return;
+              }
+              Navigator.pop(ctx, parsed);
+            },
+            decoration: InputDecoration(
+              labelText: 'Value (${p.unit.isEmpty ? '-' : p.unit})',
+              helperText: 'Range ${_formatValue(p, p.minValue)} – ${_formatValue(p, p.maxValue)}',
+              helperStyle: const TextStyle(fontSize: 11.0, color: Color(0xFF64748B)),
+              errorText: errorText,
+              filled: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final parsed = _parseEnteredValue(controller.text);
+                if (parsed == null) {
+                  setDialogState(() =>
+                      errorText = 'Enter a number, for example 3.65.');
+                  return;
+                }
+                Navigator.pop(ctx, parsed);
+              },
+              child: const Text('WRITE TO BMS'),
+            ),
+          ],
         ),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
-          decoration: InputDecoration(
-            labelText: 'Value (${p.unit.isEmpty ? '-' : p.unit})',
-            helperText: 'Range ${_formatValue(p, p.minValue)} – ${_formatValue(p, p.maxValue)}',
-            helperStyle: const TextStyle(fontSize: 11.0, color: Color(0xFF64748B)),
-            filled: true,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, double.tryParse(controller.text.trim())),
-            child: const Text('WRITE TO BMS'),
-          ),
-        ],
       ),
     );
+    controller.dispose();
     if (entered == null) return;
     await _saveParameter(p, entered.clamp(p.minValue, p.maxValue));
+  }
+
+  /// Parses the editor's text in both decimal conventions.
+  ///
+  /// A comma decimal ("3,65") is what many locales type; rejecting it made a
+  /// valid value look like a cancel. Returns null only when the text is not a
+  /// finite number, which the caller reports inline.
+  static double? _parseEnteredValue(String text) {
+    final normalised = text.trim().replaceAll(',', '.');
+    if (normalised.isEmpty) return null;
+    final value = double.tryParse(normalised);
+    if (value == null || !value.isFinite) return null;
+    return value;
+  }
+
+  Future<void> _showToggleEditor(BmsParameter p, double? current) async {
+    var enabled = (current ?? 0) >= 0.5;
+    final selected = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: Theme.of(ctx).brightness == Brightness.dark ? const Color(0xFF131A20) : const Color(0xFFFFFFFF),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(p.label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+          content: Row(
+            children: [
+              Text(
+                enabled ? 'On' : 'Off',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const Spacer(),
+              Switch(
+                value: enabled,
+                onChanged: (value) => setDialogState(() => enabled = value),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, enabled),
+              child: const Text('WRITE TO BMS'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected == null) return;
+    // Toggles are 0/1 registers, not a range: never hand a numeric editor or a
+    // clamped arbitrary value to them.
+    await _saveParameter(p, selected ? 1.0 : 0.0);
   }
 
   Future<void> _showChoiceEditor(BmsParameter p, double? current) async {
@@ -153,13 +275,32 @@ class _BmsParametersScreenState extends State<BmsParametersScreen> {
     if (!mounted) return;
     setState(() {
       _savingIds.remove(p.id);
-      if (ok) _unlockedIds.remove(p.id);
+      if (ok) {
+        _unlockedIds.remove(p.id);
+        _unconfirmedIds.remove(p.id);
+        _awaitingConfirmationIds.add(p.id);
+      }
     });
+    if (ok) {
+      // A successful GATT write is not an applied setting. Ask the BMS to
+      // report its registers, and only a settings frame may clear the pending
+      // state; if none arrives, say so rather than implying success.
+      _confirmationTimer?.cancel();
+      _confirmationTimer = Timer(_confirmationWindow, () {
+        if (!mounted) return;
+        setState(() {
+          _unconfirmedIds.addAll(_awaitingConfirmationIds);
+          _awaitingConfirmationIds.clear();
+        });
+      });
+      _bleService.requestSettings();
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       ok
           ? SnackBar(
               content: Text(
-                  '${p.label}: ${value.toStringAsFixed(2)} ${p.unit} sent to hardware.'),
+                  '${p.label}: ${value.toStringAsFixed(2)} ${p.unit} sent to hardware. '
+                  'Waiting for the BMS to confirm.'),
               backgroundColor: const Color(0xFF10B981),
             )
           : const SnackBar(
@@ -234,6 +375,32 @@ class _BmsParametersScreenState extends State<BmsParametersScreen> {
               child: StaggerIn(
                 stepMs: 55,
                 children: [
+                  if (widget.embedded)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'BMS PARAMETERS',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 1.1,
+                                color: textPrimary,
+                              ),
+                            ),
+                          ),
+                          TextButton.icon(
+                            key: const Key('bms-parameters-sync'),
+                            onPressed:
+                                hasLiveData ? () => _bleService.requestSettings() : null,
+                            icon: const Icon(Icons.sync_rounded, size: 18),
+                            label: const Text('SYNC'),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (settings.values.isEmpty)
                     Container(
                       width: double.infinity,
@@ -343,6 +510,8 @@ class _BmsParametersScreenState extends State<BmsParametersScreen> {
     final value = settings.valueFor(p);
     final isUnlocked = _unlockedIds.contains(p.id);
     final isSaving = _savingIds.contains(p.id);
+    final isAwaitingConfirmation = _awaitingConfirmationIds.contains(p.id);
+    final isUnconfirmed = _unconfirmedIds.contains(p.id);
 
     return Container(
       decoration: BoxDecoration(
@@ -362,7 +531,25 @@ class _BmsParametersScreenState extends State<BmsParametersScreen> {
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: textPrimary),
                 ),
                 const SizedBox(height: 2),
-                if (loading)
+                if (isAwaitingConfirmation)
+                  const Text(
+                    'Sent, waiting for confirmation',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFF59E0B),
+                    ),
+                  )
+                else if (isUnconfirmed)
+                  const Text(
+                    'Sent, not confirmed',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFEF4444),
+                    ),
+                  )
+                else if (loading)
                   const Padding(
                     padding: EdgeInsets.only(top: 1),
                     child: JkSkeleton(width: 64, height: 12, borderRadius: 4),

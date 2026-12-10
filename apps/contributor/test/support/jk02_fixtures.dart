@@ -40,6 +40,31 @@ const logbookHex =
     '000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000'
     '00000000000000000000000000000000000000000000000000000000009a';
 
+/// A real donated JK02 cell-info frame whose cell region is entirely zero while
+/// the rest of the frame is intact. Kept verbatim so the "no cell data" refusal
+/// is pinned to bytes the field produced.
+const zeroCellFrameHex =
+    '55aaeb9002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007d000000000000000000000000000000000072005f00040008000000000000000000f04902000000000000000000000000006f0e000000000000000000000000000000000000ff000000000001000000000063823f400000000000000000000001010b010100b1000000000000007d0030f830f8010091d0c10b790000008051010000000001000000000000000000feff7fdc0f0100800b010000ed';
+
+/// A valid 24S cell-info frame whose 24 cell-voltage slots are zero, with the
+/// trailing checksum recomputed. This is the same shape a real capture shows
+/// when the sense harness is off, but in the 24S layout the mixed-width test
+/// needs (the donated [zeroCellFrameHex] is a 32S frame and does not parse as a
+/// 24S sample at all).
+String zeroCell24sFrameHex() {
+  final bytes = bytesFromHex(cellInfo24sHex);
+  for (var i = 0; i < 24; i++) {
+    bytes[6 + i * 2] = 0;
+    bytes[7 + i * 2] = 0;
+  }
+  var sum = 0;
+  for (var i = 0; i < 299; i++) {
+    sum += bytes[i];
+  }
+  bytes[299] = sum & 0xFF;
+  return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+}
+
 /// Hex string -> bytes.
 List<int> bytesFromHex(String hex) {
   final out = <int>[];

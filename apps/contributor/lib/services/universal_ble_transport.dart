@@ -119,11 +119,19 @@ class UniversalBleTransport implements BleTransport {
     }
   }
 
+  /// The finish function of the most recent scan. A new scan ends the previous
+  /// one first: otherwise an old deadline fires after the new scan has started,
+  /// calls `stopScan()` on it, and the old stream is left open (its subscription
+  /// was already cancelled, so `onDone` can never complete the old wait).
+  Future<void> Function()? _finishActive;
+
   @override
   Stream<List<BleScanResult>> scan({
     Duration timeout = const Duration(seconds: 12),
   }) {
-    final controller = StreamController<List<BleScanResult>>();
+    final previous = _finishActive;
+
+    late final StreamController<List<BleScanResult>> controller;
     final discovered = <String, BleScanResult>{};
     StreamSubscription<BleDevice>? sub;
     Timer? deadline;
@@ -132,15 +140,35 @@ class UniversalBleTransport implements BleTransport {
     Future<void> finish() async {
       if (finished) return;
       finished = true;
+      if (identical(_finishActive, finish)) _finishActive = null;
       deadline?.cancel();
-      await sub?.cancel();
+      try {
+        await sub?.cancel();
+      } catch (_) {}
       try {
         await UniversalBle.stopScan();
       } catch (_) {}
       if (!controller.isClosed) await controller.close();
     }
 
+    // A cancelled subscription (the screen restarting or leaving) must end the
+    // scan too, not just detach the listener.
+    controller = StreamController<List<BleScanResult>>(
+      onCancel: () {
+        unawaited(finish());
+      },
+    );
+    _finishActive = finish;
+
     Future<void> run() async {
+      // Wait for the previous scan to stop before starting this one, so its
+      // `stopScan()` cannot land after this scan has already begun.
+      if (previous != null) {
+        try {
+          await previous();
+        } catch (_) {}
+      }
+      if (finished) return;
       try {
         // Bluetooth being switched off (or the OS blocking it) is an expected
         // state, not a failure. Report it as a plain, actionable condition

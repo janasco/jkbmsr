@@ -209,7 +209,7 @@ void main() {
       // A real donated frame from a JK-B2A24S15P: every cell slot reads 0 V while
       // the rest of the frame is intact. The frame is valid, so the parser must not
       // reject it; the capture must, because there is nothing to learn from it.
-      final frame = bytesFromHex(_zeroCellFrameHex);
+      final frame = bytesFromHex(zeroCellFrameHex);
       final status = BmsProtocolHelper.parseJk02CellInfoFrame(frame, is32s: true);
       expect(status, isNotNull, reason: 'the frame is well formed');
       expect(status!.cells, isEmpty);
@@ -282,6 +282,50 @@ void main() {
       expect(c.isWithinSizeCap(), isTrue);
 
       expect(transport.lastSession!.disconnected, isTrue);
+    });
+
+    test('refuses a capture whose cell width changes mid-window', () async {
+      // Device info, then one good 16-cell frame and one zero-cell frame — the
+      // sense harness dropping after a good start. The old rule ("any sample
+      // has cells") accepted this, and it then failed triage on cell-width
+      // consistency and sample/frame parity.
+      final transport = _MixedCellTransport();
+      final logs = <String>[];
+      final service = CaptureService(transport: transport, log: logs.add);
+
+      final outcome = await service.capture(
+        transport.device,
+        duration: const Duration(milliseconds: 80),
+        handshakeTimeout: const Duration(milliseconds: 500),
+        app: const AppProvenance(version: '0.1.0+1', platform: 'android', osVersion: '34'),
+      );
+
+      expect(outcome.success, isFalse);
+      expect(outcome.error, contains('incomplete'),
+          reason: 'the message must say what went wrong');
+      expect(outcome.error, contains('cell voltages'));
+      expect(logs.join('\n'), contains('inconsistent capture'));
+    });
+
+    test('a link that closes after one frame fails instead of submitting a short capture',
+        () async {
+      // A link that dies 5 s into a 30 s window used to submit 5 s as if the
+      // capture were complete. Stream end is now read as the link stopping.
+      final transport = _ClosingLinkTransport();
+      final logs = <String>[];
+      final service = CaptureService(transport: transport, log: logs.add);
+
+      final outcome = await service.capture(
+        transport.device,
+        duration: const Duration(seconds: 2),
+        handshakeTimeout: const Duration(milliseconds: 500),
+        app: const AppProvenance(version: '0.1.0+1', platform: 'android', osVersion: '34'),
+      );
+
+      expect(outcome.success, isFalse);
+      expect(outcome.error, contains('link to your JK-BMS stopped'));
+      expect(outcome.failureKind, BleCaptureFailureKind.outOfRange);
+      expect(logs.join('\n'), contains('notification stream ended'));
     });
 
     test('waits for the logbook frame instead of a fixed 50 ms', () async {
@@ -582,7 +626,127 @@ class _ThrowingSession implements BleSession {
   }
 }
 
-/// 0x02 cell-info frame from a real donation in which no cell slot carries a
-/// voltage. Kept verbatim so the refusal is pinned to a frame the field produced.
-const String _zeroCellFrameHex =
-    '55aaeb9002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007d000000000000000000000000000000000072005f00040008000000000000000000f04902000000000000000000000000006f0e000000000000000000000000000000000000ff000000000001000000000063823f400000000000000000000001010b010100b1000000000000007d0030f830f8010091d0c10b790000008051010000000001000000000000000000feff7fdc0f0100800b010000ed';
+/// A transport whose session answers device-info, then emits one good cell
+/// frame followed by a zero-cell frame — the sense harness dropping after a
+/// good start.
+class _MixedCellTransport implements BleTransport {
+  final BleScanResult device = const BleScanResult(
+    id: 'AA:BB:CC:11:22:33',
+    name: 'JK_B2A24S15P',
+    rssi: -63,
+  );
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Stream<List<BleScanResult>> scan({Duration timeout = const Duration(seconds: 12)}) =>
+      Stream.value([device]);
+
+  @override
+  Future<BleSession> connect(String deviceId) async => _MixedCellSession();
+}
+
+class _MixedCellSession implements BleSession {
+  final StreamController<List<int>> _controller =
+      StreamController<List<int>>.broadcast();
+
+  @override
+  String get deviceName => 'JK_B2A24S15P';
+
+  @override
+  int get rssi => -63;
+
+  @override
+  List<String> get serviceUuids => const [];
+
+  @override
+  Stream<List<int>> get notifications => _controller.stream;
+
+  @override
+  Future<void> write(List<int> data) async {
+    final register = data.length > 4 ? data[4] : -1;
+    switch (register) {
+      case 0x97:
+        _emit(devInfo24sHex);
+        break;
+      case 0x96:
+        _emit(cellInfo24sHex);
+        _emit(zeroCell24sFrameHex());
+        break;
+    }
+  }
+
+  void _emit(String hex) {
+    for (final fragment in chunk(bytesFromHex(hex))) {
+      _controller.add(fragment);
+    }
+  }
+
+  @override
+  Future<void> disconnect() async {
+    if (!_controller.isClosed) await _controller.close();
+  }
+}
+
+/// A transport whose session answers device-info and one cell frame, then
+/// closes the notification stream — the link dying mid-window.
+class _ClosingLinkTransport implements BleTransport {
+  final BleScanResult device = const BleScanResult(
+    id: 'AA:BB:CC:11:22:33',
+    name: 'JK_B2A24S15P',
+    rssi: -63,
+  );
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Stream<List<BleScanResult>> scan({Duration timeout = const Duration(seconds: 12)}) =>
+      Stream.value([device]);
+
+  @override
+  Future<BleSession> connect(String deviceId) async => _ClosingLinkSession();
+}
+
+class _ClosingLinkSession implements BleSession {
+  final StreamController<List<int>> _controller =
+      StreamController<List<int>>.broadcast();
+
+  @override
+  String get deviceName => 'JK_B2A24S15P';
+
+  @override
+  int get rssi => -63;
+
+  @override
+  List<String> get serviceUuids => const [];
+
+  @override
+  Stream<List<int>> get notifications => _controller.stream;
+
+  @override
+  Future<void> write(List<int> data) async {
+    final register = data.length > 4 ? data[4] : -1;
+    switch (register) {
+      case 0x97:
+        _emit(devInfo24sHex);
+        break;
+      case 0x96:
+        _emit(cellInfo24sHex);
+        await _controller.close();
+        break;
+    }
+  }
+
+  void _emit(String hex) {
+    for (final fragment in chunk(bytesFromHex(hex))) {
+      _controller.add(fragment);
+    }
+  }
+
+  @override
+  Future<void> disconnect() async {
+    if (!_controller.isClosed) await _controller.close();
+  }
+}

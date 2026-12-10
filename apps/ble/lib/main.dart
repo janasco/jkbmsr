@@ -116,7 +116,7 @@ class MainHomeScreen extends StatefulWidget {
   State<MainHomeScreen> createState() => _MainHomeScreenState();
 }
 
-class _MainHomeScreenState extends State<MainHomeScreen> {
+class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObserver {
   final _bleService = BleBmsService();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   NavTab _currentTab = NavTab.status;
@@ -135,6 +135,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _adapterStateSub = _bleService.adapterStateStream.listen((state) {
       if (!mounted) return;
       setState(() => _adapterState = state);
@@ -181,8 +182,16 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _adapterStateSub?.cancel();
     super.dispose();
+  }
+
+  /// Stops the periodic BLE loop while the app is backgrounded (each request
+  /// beeps the hardware) and asks for fresh data when it returns.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _bleService.handleAppLifecycleState(state);
   }
 
   void _switchTab(NavTab newTab) {

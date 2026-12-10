@@ -24,8 +24,10 @@ import '../../widgets/shared/design_system/dashboard_templates/terminal_readout_
 import '../../widgets/shared/design_system/dashboard_templates/severity_gauge_template.dart';
 import '../../widgets/shared/design_system/dashboard_templates/mosaic_grid_template.dart';
 import '../../widgets/shared/design_system/dashboard_templates/at_a_glance_strip_template.dart';
+import '../../utils/data_freshness.dart';
 import '../../utils/error_messages.dart';
 import '../../utils/haptics.dart';
+import '../../widgets/shared/stale_data_notice.dart';
 import 'pack_status.dart';
 import 'widgets/bms_link_banner.dart';
 import 'widgets/dashboard_activity_status.dart';
@@ -39,7 +41,12 @@ import 'widgets/temperature_tiles.dart';
 // predates — _buildDashboardTemplate()'s switch falls back to the default
 // card for anything it doesn't recognize, rather than crashing or
 // rendering nothing.
-const _templatesNeedingHistory = {'gauge-sparkline', 'icon-tiles', 'terminal-readout', 'default'};
+const _templatesNeedingHistory = {
+  'gauge-sparkline',
+  'icon-tiles',
+  'terminal-readout',
+  'default'
+};
 
 const _kMinPollInterval = Duration(seconds: 5);
 
@@ -59,7 +66,8 @@ class BatteryDashboardScreen extends StatefulWidget {
   State<BatteryDashboardScreen> createState() => _BatteryDashboardScreenState();
 }
 
-class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with WidgetsBindingObserver {
+class _BatteryDashboardScreenState extends State<BatteryDashboardScreen>
+    with WidgetsBindingObserver {
   final APIClient _apiClient = APIClient();
   String _timeRange = '24h';
   bool _isLoading = true;
@@ -75,6 +83,9 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
   List<BleHistoryEvent> _bleHistory = [];
   String? _resolvedDeviceId;
   Timer? _pollTimer;
+  // Keeps the locally computed age and the stale badge honest when a silent
+  // poll fails, since that path deliberately leaves the last data on screen.
+  Timer? _freshnessTimer;
   bool _batteryAnimationsEnabled = true;
   List<TelemetryHistoryPoint> _templateHistory = [];
   // The owner's per-gateway offline-alert episode plus its ack/mute controls.
@@ -94,11 +105,15 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadDashboardData();
+    _freshnessTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _freshnessTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -111,7 +126,8 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
   // rather than waiting for whatever's left of the last poll interval.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
       _pollTimer?.cancel();
       _pollTimer = null;
     } else if (state == AppLifecycleState.resumed) {
@@ -130,8 +146,10 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
     var intervalSeconds = 30;
     try {
       final config = await _apiClient.getDeviceConfig(deviceId);
-      intervalSeconds = (config['telemetryIntervalSeconds'] as num? ?? 30).toInt();
-      final animationsEnabled = config['batteryAnimationsEnabled'] as bool? ?? true;
+      intervalSeconds =
+          (config['telemetryIntervalSeconds'] as num? ?? 30).toInt();
+      final animationsEnabled =
+          config['batteryAnimationsEnabled'] as bool? ?? true;
       if (mounted) {
         setState(() {
           _batteryAnimationsEnabled = animationsEnabled;
@@ -139,7 +157,8 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
           // the interval is the fastest cadence the owner can select).
           _planTierLabel = config['subscriptionTierLabel'] as String?;
           _planTierIntervalSeconds =
-              (config['subscriptionTierIntervalSeconds'] as num?)?.toInt() ?? intervalSeconds;
+              (config['subscriptionTierIntervalSeconds'] as num?)?.toInt() ??
+                  intervalSeconds;
           _planStatus = config['subscriptionStatus'] as String? ?? 'inactive';
         });
       }
@@ -165,7 +184,8 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
   // fetch with no loaded dashboard has nothing to be quiet about.
   bool get _isRefreshing => _refreshInFlight > 0 && _device != null;
 
-  Future<void> _loadDashboardData({bool silent = false, bool refreshHistory = true}) async {
+  Future<void> _loadDashboardData(
+      {bool silent = false, bool refreshHistory = true}) async {
     // A first load has nothing on screen to preserve, so it gets the full
     // silhouette plus the name of the request it is waiting on. Everything
     // else keeps the dashboard visible and only reports that it is refreshing.
@@ -207,7 +227,9 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
 
       // The list request has resolved, so the only thing still outstanding is
       // the one request that carries both the device row and its telemetry.
-      if (isFirstLoad && _loadPhase == _DashboardLoadPhase.findingGateway && mounted) {
+      if (isFirstLoad &&
+          _loadPhase == _DashboardLoadPhase.findingGateway &&
+          mounted) {
         setState(() {
           _loadPhase = _DashboardLoadPhase.readingTelemetry;
         });
@@ -277,7 +299,8 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
         _isLoading = false;
         _loadPhase = null;
       });
-      JKBMSRToast.show(context, _error ?? 'Failed to load battery details', isError: true);
+      JKBMSRToast.show(context, _error ?? 'Failed to load battery details',
+          isError: true);
     } finally {
       // Every non-first-load path took a token above, including the silent
       // one that returns early from the catch. The screen may have been
@@ -323,7 +346,8 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
     JKBMSRHaptics.mediumImpact();
     setState(() => _alertActionBusy = true);
     try {
-      final acknowledged = await _apiClient.acknowledgeDeviceOfflineAlerts(deviceId);
+      final acknowledged =
+          await _apiClient.acknowledgeDeviceOfflineAlerts(deviceId);
       if (!mounted) return;
       setState(() {
         _wifiAlert = _wifiAlert?.copyWith(
@@ -331,7 +355,8 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
           clearAcknowledgedAt: !acknowledged,
         );
       });
-      JKBMSRToast.show(context, "Acknowledged. We'll stop alerting you about this outage.");
+      JKBMSRToast.show(
+          context, "Acknowledged. We'll stop alerting you about this outage.");
     } catch (e) {
       if (!mounted) return;
       JKBMSRToast.show(context, friendlyErrorMessage(e), isError: true);
@@ -346,7 +371,8 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
     JKBMSRHaptics.mediumImpact();
     setState(() => _alertActionBusy = true);
     try {
-      final acknowledged = await _apiClient.clearDeviceOfflineAlertsAcknowledge(deviceId);
+      final acknowledged =
+          await _apiClient.clearDeviceOfflineAlertsAcknowledge(deviceId);
       if (!mounted) return;
       setState(() {
         _wifiAlert = _wifiAlert?.copyWith(
@@ -374,14 +400,17 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
     JKBMSRHaptics.lightImpact();
     setState(() => _alertActionBusy = true);
     try {
-      final echoed = await _apiClient.setDeviceOfflineAlertsMuted(deviceId, muted: muted);
+      final echoed =
+          await _apiClient.setDeviceOfflineAlertsMuted(deviceId, muted: muted);
       if (!mounted) return;
       setState(() {
         _wifiAlert = _wifiAlert?.copyWith(muted: echoed);
       });
       JKBMSRToast.show(
         context,
-        echoed ? 'Offline alerts muted for this gateway.' : 'Offline alerts unmuted.',
+        echoed
+            ? 'Offline alerts muted for this gateway.'
+            : 'Offline alerts unmuted.',
       );
     } catch (e) {
       if (!mounted) return;
@@ -435,8 +464,13 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
   // doesn't know how to render — not a day-to-day case anymore now that
   // picking a template in one app can't set the other platform's field.
   Widget _buildDashboardTemplate(String deviceName) {
-    final lastSeen = _device?.lastSeen ?? '';
-    final status = _device?.status ?? 'offline';
+    final device = _device;
+    // Local age, not the server's prose: a poll that fails should let the
+    // "Last update" line grow instead of repeating the same snapshot forever.
+    final lastSeen = device == null ? '' : deviceAgeLabel(device);
+    final status = device == null
+        ? 'offline'
+        : (_isStale(device) ? 'offline' : device.status);
     switch (_device?.dashboardTemplateMobile) {
       case 'classic-dark':
         return JKBMSRClassicDarkTemplate(
@@ -505,9 +539,12 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
           animationsEnabled: _batteryAnimationsEnabled,
         );
       default:
-        return JKBMSRBatteryMetricsCard(telemetry: _telemetry, deviceName: deviceName);
+        return JKBMSRBatteryMetricsCard(
+            telemetry: _telemetry, deviceName: deviceName);
     }
   }
+
+  bool _isStale(Device? device) => device != null && isDeviceDataStale(device);
 
   JKBMSRStatus _mapStatus(String statusStr) {
     switch (statusStr.toLowerCase()) {
@@ -526,8 +563,15 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
   Widget build(BuildContext context) {
     final devName = _device?.name ?? 'Main Solar Bank';
     final linkDown = _telemetry?.linkDiagnostics.isDown ?? false;
-    final packStatus =
-        _device == null ? null : buildPackStatus(packStatusInputFor(_device!, _telemetry));
+    final stale = _isStale(_device);
+    // A stale snapshot must not be painted as Online, even if the response
+    // that produced it said so: `status` was computed when the server built
+    // the payload, and this screen can outlive it by hours.
+    final displayStatus =
+        _device == null ? 'offline' : (stale ? 'offline' : _device!.status);
+    final packStatus = _device == null
+        ? null
+        : buildPackStatus(packStatusInputFor(_device!, _telemetry));
 
     return Scaffold(
       backgroundColor: context.colors.canvas,
@@ -620,12 +664,16 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
                             status: _planStatus,
                             compact: true,
                           ),
-                        JKBMSRStatusBadge(status: _mapStatus(_device!.status)),
+                        JKBMSRStatusBadge(status: _mapStatus(displayStatus)),
                       ],
                     ),
                   ),
                 ],
               ),
+              if (stale) ...[
+                const SizedBox(height: JKBMSRTokens.space12),
+                StaleDataNotice(device: _device!),
+              ],
               // A refresh runs over content that is already correct, so it is
               // named quietly here rather than replacing the dashboard with
               // the skeleton. The readings and countdown stay where they were.
@@ -657,13 +705,16 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
               // here rather than threaded through all 9 templates so it is
               // consistent regardless of which template the device uses and
               // no template has to grow a new required parameter.
-              if (JKBMSRNextUpdateCountdown.shouldShow(
-                secondsUntilNextExpectedCheckIn: _device!.secondsUntilNextExpectedCheckIn,
-                deviceStatus: _device!.status,
-              )) ...[
+              if (!stale &&
+                  JKBMSRNextUpdateCountdown.shouldShow(
+                    secondsUntilNextExpectedCheckIn:
+                        _device!.secondsUntilNextExpectedCheckIn,
+                    deviceStatus: displayStatus,
+                  )) ...[
                 JKBMSRNextUpdateCountdown(
-                  secondsUntilNextExpectedCheckIn: _device!.secondsUntilNextExpectedCheckIn,
-                  deviceStatus: _device!.status,
+                  secondsUntilNextExpectedCheckIn:
+                      _device!.secondsUntilNextExpectedCheckIn,
+                  deviceStatus: displayStatus,
                 ),
                 const SizedBox(height: JKBMSRTokens.space16),
               ],
@@ -672,7 +723,8 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
               // alert. Self-suppresses for a healthy, un-muted gateway, so it
               // sits beside the countdown as the per-gateway counterpart to
               // the cross-device Alerts list rather than permanent chrome.
-              if (_device!.isOwner && OfflineAlertControls.shouldShow(_wifiAlert)) ...[
+              if (_device!.isOwner &&
+                  OfflineAlertControls.shouldShow(_wifiAlert)) ...[
                 OfflineAlertControls(
                   alert: _wifiAlert!,
                   busy: _alertActionBusy,
@@ -711,7 +763,9 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
                 // that's simply Online and waiting for its first poll.
                 JKBMSREmptyState(
                   icon: linkDown ? Icons.link_off : Icons.hourglass_empty,
-                  title: linkDown ? 'No data from the BMS' : 'Waiting for telemetry',
+                  title: linkDown
+                      ? 'No data from the BMS'
+                      : 'Waiting for telemetry',
                   description: linkDown
                       ? 'The gateway is online but is not receiving battery '
                           'data. See the note above for what to check, and '
@@ -754,11 +808,16 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
                   onPressed: () {
                     final targetId = _device?.id;
                     context.push(
-                      targetId != null ? '/history?deviceId=${Uri.encodeComponent(targetId)}' : '/history',
+                      targetId != null
+                          ? '/history?deviceId=${Uri.encodeComponent(targetId)}'
+                          : '/history',
                     );
                   },
-                  icon: Icon(Icons.show_chart, size: 18, color: context.colors.accent),
-                  label: Text('Cloud Service history', style: JKBMSRTypography.body.copyWith(color: context.colors.accent)),
+                  icon: Icon(Icons.show_chart,
+                      size: 18, color: context.colors.accent),
+                  label: Text('Cloud Service history',
+                      style: JKBMSRTypography.body
+                          .copyWith(color: context.colors.accent)),
                 ),
               ),
               const SizedBox(height: JKBMSRTokens.space16),
@@ -781,7 +840,8 @@ class _BatteryDashboardScreenState extends State<BatteryDashboardScreen> with Wi
                       )
                     : Column(
                         children: [
-                          for (final event in _bleHistory) _BleHistoryTile(event: event),
+                          for (final event in _bleHistory)
+                            _BleHistoryTile(event: event),
                         ],
                       ),
               ),
@@ -801,15 +861,18 @@ class _BleHistoryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final connectedAt = DateTime.tryParse('${event.timestamp}Z')?.toLocal();
-    final connectedLabel = connectedAt != null ? _formatDateTime(connectedAt) : event.timestamp;
+    final connectedLabel =
+        connectedAt != null ? _formatDateTime(connectedAt) : event.timestamp;
     final signalLabel = event.rssi > -128 ? '${event.rssi} dBm' : 'Unknown';
     final firmwareLabel =
         '${event.hardwareVersion.isEmpty ? '-' : event.hardwareVersion} / ${event.softwareVersion.isEmpty ? '-' : event.softwareVersion}';
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: JKBMSRTokens.space16, vertical: JKBMSRTokens.space12),
+      padding: const EdgeInsets.symmetric(
+          horizontal: JKBMSRTokens.space16, vertical: JKBMSRTokens.space12),
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: context.colors.line, width: 0.5)),
+        border:
+            Border(bottom: BorderSide(color: context.colors.line, width: 0.5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -817,7 +880,9 @@ class _BleHistoryTile extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(connectedLabel, style: JKBMSRTypography.body.copyWith(fontWeight: FontWeight.w500)),
+              Text(connectedLabel,
+                  style: JKBMSRTypography.body
+                      .copyWith(fontWeight: FontWeight.w500)),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
@@ -826,7 +891,8 @@ class _BleHistoryTile extends StatelessWidget {
                 ),
                 child: Text(
                   'Read-only',
-                  style: JKBMSRTypography.label.copyWith(color: context.colors.accent),
+                  style: JKBMSRTypography.label
+                      .copyWith(color: context.colors.accent),
                 ),
               ),
             ],
@@ -839,7 +905,8 @@ class _BleHistoryTile extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             'Signal: $signalLabel  •  Firmware: $firmwareLabel  •  Frames: ${event.framesDecoded}',
-            style: JKBMSRTypography.label.copyWith(color: context.colors.textMuted),
+            style: JKBMSRTypography.label
+                .copyWith(color: context.colors.textMuted),
           ),
         ],
       ),
@@ -871,9 +938,7 @@ class _DashboardSkeleton extends StatelessWidget {
             Row(
               children: const [
                 JKBMSRSkeleton(
-                    width: 8,
-                    height: 8,
-                    borderRadius: JKBMSRTokens.radiusFull),
+                    width: 8, height: 8, borderRadius: JKBMSRTokens.radiusFull),
                 SizedBox(width: JKBMSRTokens.space8),
                 Expanded(child: JKBMSRSkeleton(height: 16)),
                 SizedBox(width: JKBMSRTokens.space8),
