@@ -14,7 +14,7 @@
 //   denied even as root), so a device capture is impossible here. This does NOT
 //   draw a picture of the app: it mounts the app's own widgets, with the app's
 //   own ThemeData, and photographs what Flutter actually renders. The review
-//   screen is fed `sampleContribution()`, which is built from the real
+//   screen is fed `sampleContribution(sampleCount: 30)`, which is built from the real
 //   JK-B2A24S capture, so the values on screen are real decoded data rather than
 //   invented ones.
 //
@@ -173,7 +173,7 @@ class _FakeCaptureController implements CaptureController {
       frameCount: 2,
       sampleCount: 1,
     ));
-    return CaptureOutcome.success(sampleContribution(), Jk02CaptureSession());
+    return CaptureOutcome.success(sampleContribution(sampleCount: 30), Jk02CaptureSession());
   }
 }
 
@@ -284,7 +284,7 @@ void main() {
       tester,
       CaptureSuccessScreen(
         outcome:
-            CaptureOutcome.success(sampleContribution(), Jk02CaptureSession()),
+            CaptureOutcome.success(sampleContribution(sampleCount: 30), Jk02CaptureSession()),
       ),
     );
     await _shoot(tester, key, '03-result');
@@ -307,7 +307,7 @@ void main() {
       tester,
       CaptureSuccessScreen(
         outcome:
-            CaptureOutcome.success(sampleContribution(), Jk02CaptureSession()),
+            CaptureOutcome.success(sampleContribution(sampleCount: 30), Jk02CaptureSession()),
       ),
       theme: AppTheme.dark(),
     );
@@ -318,7 +318,7 @@ void main() {
     final key = await _mount(
       tester,
       ReviewScreen(
-        contribution: sampleContribution(),
+        contribution: sampleContribution(sampleCount: 30),
         rawSerial: '2021602096',
         consent: ConsentRecord(
             givenAt: DateTime.utc(2026, 10, 14, 9, 30),
@@ -332,7 +332,7 @@ void main() {
     final key = await _mount(
       tester,
       ReviewScreen(
-        contribution: sampleContribution(),
+        contribution: sampleContribution(sampleCount: 30),
         rawSerial: '2021602096',
         consent: ConsentRecord(
             givenAt: DateTime.utc(2026, 10, 14, 9, 30),

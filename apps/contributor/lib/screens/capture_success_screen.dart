@@ -172,21 +172,25 @@ class _CaptureSuccessScreenState extends State<CaptureSuccessScreen> {
                       Expanded(
                         child: StatTile(
                           value: '${contribution.samples.length}',
-                          label: 'Samples',
+                          label: contribution.samples.length == 1
+                              ? 'Sample'
+                              : 'Samples',
                           icon: Icons.timeline_rounded,
                         ),
                       ),
                       Expanded(
                         child: StatTile(
                           value: '${contribution.rawFrames.length}',
-                          label: 'Frames',
+                          label: contribution.rawFrames.length == 1
+                              ? 'Frame'
+                              : 'Frames',
                           icon: Icons.layers_rounded,
                         ),
                       ),
                       Expanded(
                         child: StatTile(
                           value: '$cells',
-                          label: 'Cells',
+                          label: cells == 1 ? 'Cell' : 'Cells',
                           icon: Icons.view_module_rounded,
                         ),
                       ),

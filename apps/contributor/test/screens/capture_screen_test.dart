@@ -325,6 +325,11 @@ void main() {
       ),
     ));
 
+    // The default fixture is a single sample: the label must agree with the
+    // count instead of always reading "1 Samples".
+    expect(find.text('Sample'), findsOneWidget);
+    expect(find.text('Samples'), findsNothing);
+
     expect(find.textContaining('Nothing has been sent yet'), findsOneWidget);
     expect(find.text('Review & contribute'), findsOneWidget);
 

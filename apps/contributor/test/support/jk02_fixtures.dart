@@ -84,7 +84,7 @@ List<List<int>> chunk(List<int> data, [int size = 20]) {
 }
 
 /// A small, valid contribution built from the captured fixtures, for UI tests.
-Contribution sampleContribution() {
+Contribution sampleContribution({int sampleCount = 1}) {
   final deviceInfo =
       BmsProtocolHelper.parseJk02DeviceInfoFrame(bytesFromHex(devInfo24sHex));
   final status =
@@ -98,14 +98,24 @@ Contribution sampleContribution() {
     serviceUuids: const ['0000ffe0-0000-1000-8000-00805f9b34fb'],
     deviceInfo: deviceInfo,
     is32s: false,
-    samples: [TelemetrySample.fromStatus(status, tOffsetMs: 0)],
+    // A real capture is the app's 30-second window at 1 Hz. The default of one
+    // sample keeps the unit fixtures small; the store generator asks for the
+    // full length so the listing shows a capture rather than a single reading.
+    samples: [
+      for (var i = 0; i < sampleCount; i++)
+        TelemetrySample.fromStatus(status, tOffsetMs: i * 1000),
+    ],
     // A real capture always records the raw frames it decoded from; without
     // them the sample showed "0 frames", which no real contribution ever has.
     rawFrames: [
       RawFrame(
           dir: 'rx', tOffsetMs: 0, hex: devInfo24sHex, frameType: 'deviceInfo'),
-      RawFrame(
-          dir: 'rx', tOffsetMs: 40, hex: cellInfo24sHex, frameType: 'cellInfo'),
+      for (var i = 0; i < sampleCount; i++)
+        RawFrame(
+            dir: 'rx',
+            tOffsetMs: 40 + i * 1000,
+            hex: cellInfo24sHex,
+            frameType: 'cellInfo'),
     ],
     contributionId: 'c_01926f6a-1c00-7000-8000-000000000001',
     capturedAt: DateTime.utc(2026, 10, 14, 9, 20),
