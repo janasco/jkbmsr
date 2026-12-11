@@ -447,13 +447,13 @@ class _LatestKpiStrip extends StatelessWidget {
         ),
         JKBMSRKpiTileData(
           label: 'Temp 1',
-          value: _fmt(_latest((p) => p.temperature1), 1, '°'),
+          value: _fmt(_latest((p) => p.temperature1), 1, '°C'),
           sublabel: 'sensor',
           valueColor: context.colors.signal,
         ),
         JKBMSRKpiTileData(
           label: 'Temp 2',
-          value: _fmt(_latest((p) => p.temperature2), 1, '°'),
+          value: _fmt(_latest((p) => p.temperature2), 1, '°C'),
           sublabel: 'sensor',
           valueColor: context.colors.signal,
         ),

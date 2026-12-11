@@ -115,7 +115,11 @@ Map<String, dynamic> _device() => {
       'voltage': 53.24,
       'current': -12.4,
       'firmwareVersion': '0.9.9',
-      'lastSeen': DateTime.now().toUtc().toIso8601String(),
+      // The API sends a prose label plus a raw timestamp; the app computes the age
+      // from the timestamp. An ISO string in `lastSeen` is a shape production never
+      // sends and rendered a raw date in the Cells header.
+      'lastSeen': 'Just now',
+      'lastSeenAt': DateTime.now().toUtc().toIso8601String(),
       'latestFirmwareVersion': '0.9.9',
       'updateAvailable': false,
       'expectedIntervalSeconds': 60,
@@ -179,11 +183,47 @@ List<Map<String, dynamic>> _history() {
       {
         'timestamp': now.subtract(Duration(minutes: 30 * (48 - i))).toIso8601String(),
         'voltage': 52.9 + (i % 7) * 0.05,
+        'power': (52.9 + (i % 7) * 0.05) * (-11.0 - (i % 4) * 0.4),
+        'temperature1': 21.8 + (i % 5) * 0.3,
+        'temperature2': 21.4 + (i % 4) * 0.3,
         'current': -11.0 - (i % 4) * 0.4,
         'soc': 70 + (i * 14 / 47).round(),
-        'temperature1': 21.5 + (i % 5) * 0.2,
       },
   ];
+}
+
+
+/// Two live alarms, in the shape the API sends: raw UTC plus prose labels. The
+/// alerts screen and the home summary both read the raw field, so a fixture with
+/// only a human string (or none at all) made both look empty.
+Map<String, dynamic> _alertsPayload() {
+  final now = DateTime.now().toUtc();
+  return {
+    'alerts': [
+      {
+        'id': '1',
+        'deviceId': _deviceId,
+        'deviceName': 'Garage pack',
+        'severity': 'critical',
+        // A control event, not a reading: the pack check stays honestly normal.
+        'message': 'Charging stopped: MOSFET fault',
+        'createdAt': now.subtract(const Duration(hours: 2)).toIso8601String(),
+        'createdAtLabel': '2 hr ago',
+        'isResolved': false,
+      },
+      {
+        'id': '2',
+        'deviceId': _deviceId,
+        'deviceName': 'Garage pack',
+        'severity': 'warning',
+        'message': 'Gateway offline for 20 minutes',
+        'createdAt': now.subtract(const Duration(hours: 5)).toIso8601String(),
+        'createdAtLabel': '5 hr ago',
+        'isResolved': false,
+      },
+    ],
+    'hasMore': false,
+  };
 }
 
 http.Client _stubApi() => MockClient((request) async {
@@ -193,9 +233,17 @@ http.Client _stubApi() => MockClient((request) async {
         body = {'devices': [_device()]};
       } else if (path.contains('/v1/dashboard/devices/')) {
         if (path.endsWith('/history') || path.contains('/telemetry')) {
-          body = {'points': _history()};
+          // The monthly-history contract, which the screen expects: availability
+          // flag plus `rows`. `{points: [...]}` was an older shape and rendered the
+          // empty state in the store shot.
+          body = {
+            'available': true,
+            'downsampled': false,
+            'truncated': false,
+            'rows': _history(),
+          };
         } else if (path.endsWith('/alerts')) {
-          body = {'alerts': [], 'hasMore': false};
+          body = _alertsPayload();
         } else if (path.contains('/config')) {
           body = {'config': <String, dynamic>{}};
         } else if (path.contains('/wifi')) {
@@ -226,7 +274,7 @@ http.Client _stubApi() => MockClient((request) async {
           'pointsEarned': 125,
         };
       } else if (path.endsWith('/v1/alerts') || path.contains('/alerts')) {
-        body = {'alerts': [], 'hasMore': false};
+        body = _alertsPayload();
       } else if (path.contains('/history')) {
         body = {'points': _history()};
       } else {
