@@ -1,13 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-
-  <defs>
-    <linearGradient id="fg" x1="0" y1="0" x2="0.6" y2="1">
-      <stop offset="0" stop-color="#34E3A8"/><stop offset="1" stop-color="#0EA46A"/>
-    </linearGradient>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0E1726"/><stop offset="1" stop-color="#060B14"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <ellipse cx="256" cy="256" rx="196" ry="150" fill="none" stroke="url(#fg)" stroke-width="17" opacity="0.30" transform="rotate(-28 256 256)"/><rect x="196" y="250" width="46" height="132" rx="17.7" fill="url(#fg)" opacity="1"/><rect x="264" y="206" width="46" height="176" rx="17.7" fill="url(#fg)" opacity="0.88"/><rect x="332" y="158" width="46" height="224" rx="17.7" fill="url(#fg)" opacity="0.74"/><path d="M96 352 A196 150 0 0 1 208 106" fill="none" stroke="url(#fg)" stroke-width="17" stroke-linecap="round" opacity="0.95" transform="rotate(-28 256 256)"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512"><defs><linearGradient id="favTile" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512"><stop offset="0" stop-color="#0EA46A"/><stop offset="1" stop-color="#047857"/></linearGradient></defs><rect width="512" height="512" rx="96" fill="url(#favTile)"/><g transform="translate(256,256) scale(0.68) translate(-242,-255.5)"><g fill="none" stroke="#FFFFFF" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"><path d="M198 140 V292 A58 58 0 0 1 82 292"/><path d="M320 140 V372"/><path d="M320 256 L402 140"/><path d="M320 256 L402 372"/></g><g fill="#FFFFFF"><rect x="380" y="118" width="44" height="44" rx="9"/><rect x="380" y="350" width="44" height="44" rx="9"/><rect x="60" y="270" width="44" height="44" rx="9"/></g></g></svg>
