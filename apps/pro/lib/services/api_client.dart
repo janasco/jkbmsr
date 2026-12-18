@@ -72,6 +72,16 @@ class AlertActionUnavailableException implements Exception {
   String toString() => message;
 }
 
+/// Thrown by [APIClient.restorePlaySubscription] when Google Play re-delivers a
+/// purchase that has no gateway linked to it yet (server 404, code "unlinked").
+/// The caller should then activate it against the gateway the user chose.
+class PlaySubscriptionUnlinkedException implements Exception {
+  final String message;
+  PlaySubscriptionUnlinkedException([this.message = 'This purchase is not linked to a gateway yet.']);
+  @override
+  String toString() => message;
+}
+
 /// Centralized API client for communicating with the JKBMSR Cloud REST API.
 /// Coordinates request headers, auth token inclusion, and JSON conversions.
 ///
@@ -160,6 +170,9 @@ class APIClient with RequestDeduplicationMixin {
     }
     if (response.statusCode == 402 && decoded?['subscriptionStatus'] == 'inactive') {
       throw CloudServiceRequiredException(errorMessage);
+    }
+    if (decoded?['code'] == 'unlinked') {
+      throw PlaySubscriptionUnlinkedException(errorMessage);
     }
     throw Exception(errorMessage);
   }
@@ -315,6 +328,40 @@ class APIClient with RequestDeduplicationMixin {
   }
 
   /// Milestones for this ACCOUNT. Points never belong to one gateway.
+  /// Activates a Google Play subscription purchase against a gateway the user
+  /// owns. The server verifies the purchase token with the Play Developer API
+  /// and attaches it to that gateway; idempotent for the same token.
+  Future<Map<String, dynamic>> activatePlaySubscription({
+    required String deviceId,
+    required String productId,
+    required String purchaseToken,
+  }) async {
+    final url = Uri.parse('$baseUrl/v1/play/subscriptions/activate');
+    final response = await _client.post(
+      url,
+      headers: await _headers(),
+      body: jsonEncode({
+        'deviceId': deviceId,
+        'productId': productId,
+        'purchaseToken': purchaseToken,
+      }),
+    );
+    return _handleResponse(response) as Map<String, dynamic>;
+  }
+
+  /// Re-verifies a Google Play subscription the account already owns and returns
+  /// the gateway it is linked to. Throws [PlaySubscriptionUnlinkedException] when
+  /// the purchase has no gateway yet (the caller then activates it).
+  Future<Map<String, dynamic>> restorePlaySubscription({required String purchaseToken}) async {
+    final url = Uri.parse('$baseUrl/v1/play/subscriptions/restore');
+    final response = await _client.post(
+      url,
+      headers: await _headers(),
+      body: jsonEncode({'purchaseToken': purchaseToken}),
+    );
+    return _handleResponse(response) as Map<String, dynamic>;
+  }
+
   Future<AchievementSummary> getAchievements() async {
     final url = Uri.parse('$baseUrl/v1/user/me/achievements');
     final response = await _client.get(url, headers: await _headers());

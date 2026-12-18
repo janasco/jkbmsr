@@ -27,6 +27,7 @@ import '../../widgets/app_update_prompt.dart';
 import '../../widgets/plan_pill.dart';
 import '../../utils/error_messages.dart';
 import '../achievements/achievements_screen.dart';
+import '../subscription/cloud_plan_screen.dart';
 import '../../models/achievement.dart';
 
 class _SettingsCategory {
@@ -121,8 +122,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // Cloud Service plan for the active gateway, parsed out of the
   // getDeviceConfig response (see DeviceSubscription.fromConfig). Shown in
-  // the Gateway category; plan purchase happens on the web dashboard, so
-  // this screen never initiates checkout.
+  // the Gateway category; plans are bought and changed in Google Play through
+  // CloudPlanScreen (see services/cloud_subscription_billing.dart).
   DeviceSubscription _subscription = const DeviceSubscription();
 
   // Each card below saves itself independently — a save only touches its
@@ -1980,9 +1981,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  // Cloud Service plan for the active gateway. Display-only: plan purchase
-  // and upgrades are managed on the web dashboard, so this card links out
-  // instead of initiating checkout in the app.
+  // Cloud Service plan for the active gateway. Billing is Google Play's: this
+  // card shows the current plan and opens CloudPlanScreen, where the Play
+  // purchase sheet is launched and the server verifies the purchase token.
+  void _openCloudPlan() {
+    final deviceId = _activeDeviceId ?? widget.deviceId;
+    if (deviceId == null || deviceId.isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CloudPlanScreen(
+          deviceId: deviceId,
+          gatewayName: _activeDevice?.name,
+          onActivated: () {
+            if (mounted) unawaited(_loadConfigAndNotifications());
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _planCard() {
     final renews = _subscription.currentPeriodEnd;
     return Card(
@@ -2012,21 +2029,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
             const SizedBox(height: JKBMSRTokens.space12),
             Text(
-              'Plan upgrades are managed on the web dashboard.',
+              "Plans are billed through Google Play. Buy or change this gateway's plan in the app; "
+              'Google Play handles renewals and cancellation.',
               style: JKBMSRTypography.bodySecondary,
             ),
             const SizedBox(height: JKBMSRTokens.space4),
             InkWell(
-              onTap: () => _openLink('https://web.jkbmsr.com'),
+              onTap: _openCloudPlan,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: JKBMSRTokens.space4),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.open_in_new, size: 16, color: context.colors.signal),
+                    Icon(Icons.shopping_bag_outlined, size: 16, color: context.colors.signal),
                     const SizedBox(width: JKBMSRTokens.space4),
                     Text(
-                      'Manage plan on web.jkbmsr.com',
+                      _subscription.status == 'active' ? 'Change plan' : 'Choose a plan',
                       style: JKBMSRTypography.body.copyWith(
                         color: context.colors.signal,
                         fontWeight: FontWeight.w600,

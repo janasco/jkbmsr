@@ -43,12 +43,17 @@ immediately.
 
 ## Billing
 
-Subscriptions are processed by [Polar.sh](https://polar.sh) as merchant of
-record. Payments are per gateway. See the [Terms of Service](https://jkbmsr.com/terms)
-and [Refund Policy](https://jkbmsr.com/refunds) for the details.
+Paid plans are bought and managed inside the **JK BMS Remote Android app**
+through Google Play. Google Play shows prices in your local currency, handles
+the charge, and manages renewals and cancellation (Play Store → profile →
+Payments & subscriptions → Subscriptions). Each plan is per gateway. The web
+dashboard shows your current plan and links to Google Play; it does not take
+payments. See the [Terms of Service](https://jkbmsr.com/terms) and
+[Refund Policy](https://jkbmsr.com/refunds) for the details.
 
-## Donations
+## Support
 
-The standalone **JK BMS Bluetooth** app is free with no ads. It's supported by
-optional donations. See the donors wall at
-[jkbmsr.com/donations](https://jkbmsr.com/donations).
+The standalone **JK BMS Bluetooth** app is free, and release builds show an ad
+on the read-only status and history screens unless you buy the one-time
+Supporter upgrade through Google Play, which removes ads permanently. Past
+supporters are listed at [jkbmsr.com/donations](https://jkbmsr.com/donations).
