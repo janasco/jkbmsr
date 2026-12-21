@@ -40,31 +40,37 @@ Every model below is a JK-BMS product in the same JK protocol family. The
 `hardware-tested` or `protocol-verified` where that evidence actually exists:
 
 - `hardware-tested`: verified against live hardware.
-- `protocol-verified`: a protocol capture exists for the model family.
-- `listed`: same JK family, not individually tested.
+- `protocol-verified`: a real JK02 protocol capture exists (donor capture or
+  vendor capture) and has been decoded by `bms_core`.
+- `listed`: same JK family, but no individual capture has been decoded yet.
+
+Device-info frames use both `JK-…` and `JK_…` spellings for the same model;
+this table uses the hyphen form. Donated captures received through
+2026-12-20 cover 29 distinct models (the underscore spelling is not a second
+model), and four models first seen in donations were added here.
 
 ### PB Series
 
 | Model | Status |
 |---|---|
-| `JK-PB1A16S10P` | `listed` |
-| `JK-PB1A16S15P` | `listed` |
+| `JK-PB1A16S10P` | `protocol-verified` |
+| `JK-PB1A16S15P` | `protocol-verified` |
 | `JK-PB2A16S10P` | `listed` |
-| `JK-PB2A16S15P` | `listed` |
-| `JK-PB2A16S20P` | `listed` |
-| `JK-PB2A16S30P` | `listed` |
+| `JK-PB2A16S15P` | `protocol-verified` |
+| `JK-PB2A16S20P` | `protocol-verified` |
+| `JK-PB2A16S30P` | `protocol-verified` |
 
 ### B Series
 
 | Model | Status |
 |---|---|
 | `JK-B1A8S10P` | `hardware-tested` |
-| `JK-B1A8S20P` | `listed` |
+| `JK-B1A8S20P` | `protocol-verified` |
 | `JK-B1A16S15P` | `listed` |
-| `JK-B1A20S15P` | `listed` |
-| `JK-B1A24S15P` | `listed` |
-| `JK-B2A8S20P` | `listed` |
-| `JK-B2A20S20P` | `listed` |
+| `JK-B1A20S15P` | `protocol-verified` |
+| `JK-B1A24S15P` | `protocol-verified` |
+| `JK-B2A8S20P` | `protocol-verified` |
+| `JK-B2A20S20P` | `protocol-verified` |
 | `JK-B2A24S15P` | `protocol-verified`[^b2a24s] |
 | `JK-B2A24S20P` | `protocol-verified`[^b2a24s] |
 
@@ -78,36 +84,44 @@ charge-current variants are not individually captured.
 | `JK-BD4A8S4P` | `listed` |
 | `JK-BD4A8S6P` | `listed` |
 | `JK-BD4A17S4P` | `listed` |
-| `JK-BD4A24S4P` | `listed` |
+| `JK-BD4A24S4P` | `protocol-verified` |
 | `JK-BD6A20S6P` | `listed` |
-| `JK-BD6A20S10P` | `listed` |
-| `JK-BD6A20S15P` | `listed` |
-| `JK-BD6A20S12P` | `listed` |
-| `JK-BD6A24S4PD` | `listed` |
-| `JK-BD6A24S6P` | `listed` |
-| `JK-BD6A24S6PD` | `listed` |
-| `JK-BD6A24S8P` | `listed` |
+| `JK-BD6A20S10P` | `protocol-verified` |
+| `JK-BD6A20S15P` | `protocol-verified` |
+| `JK-BD6A20S12P` | `protocol-verified` |
+| `JK-BD6A24S4PD` | `protocol-verified` |
+| `JK-BD6A24S6P` | `protocol-verified` |
+| `JK-BD6A24S6PD` | `protocol-verified` |
+| `JK-BD6A24S8P` | `protocol-verified` |
 | `JK-BD6A24S8PD` | `listed` |
-| `JK-BD6A24S10P` | `listed` |
+| `JK-BD6A24S10P` | `protocol-verified` |
 | `JK-BD6A24S12P` | `listed` |
 | `JK-BD6A24S12PD` | `listed` |
 | `JK-BD6A24S15P` | `listed` |
 | `JK-BD6A24S15PD` | `listed` |
-| `JK-BD6A24S20P` | `listed` |
+| `JK-BD6A24S20P` | `protocol-verified` |
+
+| `JK-BD6A20S4PD` | `protocol-verified` |
+
+| `JK-BD6A20S6PD` | `protocol-verified` |
+
+| `JK-BD6A20S10PD` | `protocol-verified` |
+
+| `JK-BD6A24S10PD` | `protocol-verified` |
 
 ### Active Balancer
 
 | Model | Status |
 |---|---|
-| `JK-B4A24S` | `listed` |
+| `JK-B4A24S` | `protocol-verified` |
 | `JK-B2A16S` | `listed` |
-| `JK-B15A24S` | `listed` |
+| `JK-B15A24S` | `protocol-verified` |
 
 ### QB Series
 
 | Model | Status |
 |---|---|
-| `JK-QB2A8S20P` | `listed` |
+| `JK-QB2A8S20P` | `protocol-verified` |
 
 ## Current product focus
 

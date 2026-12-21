@@ -11,6 +11,7 @@ import '../../models/device.dart';
 import '../../models/telemetry.dart';
 import '../../utils/error_messages.dart';
 import '../../utils/haptics.dart';
+import '../../utils/temperature_format.dart';
 
 /// Device comparison screen that shows multiple gateways side by side.
 /// Useful for multi-gateway accounts to quickly compare battery states,
@@ -292,13 +293,21 @@ class _DeviceComparisonScreenState extends State<DeviceComparisonScreen> {
               // Temperature
               _ComparisonMetric(
                 label: 'Temp',
-                child: JKBMSRAnimatedCounterCompact(
-                  value: [t.temperature1, t.temperature2, t.bms.mosfetTemperature]
-                      .reduce((a, b) => a > b ? a : b),
-                  suffix: '°C',
-                  decimalPlaces: 1,
-                  color: t.temperature1 > 50 ? context.colors.critical : null,
-                ),
+                child: Builder(builder: (context) {
+                  final temps = reportedTemperatures(
+                      [t.temperature1, t.temperature2, t.bms.mosfetTemperature]);
+                  final hottest = temps.isEmpty
+                      ? null
+                      : temps.reduce((a, b) => a > b ? a : b);
+                  return JKBMSRAnimatedCounterCompact(
+                    value: hottest ?? 0,
+                    suffix: hottest == null ? '' : '°C',
+                    decimalPlaces: 1,
+                    color: hottest != null && hottest > 50
+                        ? context.colors.critical
+                        : null,
+                  );
+                }),
               ),
               const SizedBox(height: JKBMSRTokens.space8),
 

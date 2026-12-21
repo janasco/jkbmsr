@@ -6,6 +6,7 @@ import '../typography.dart';
 import '../cell_voltage_grid.dart';
 import '../../../../models/telemetry.dart';
 import '../../../../models/telemetry_history_point.dart';
+import '../../../../utils/temperature_format.dart';
 
 /// Gauge-focused dashboard layout — same real data as the default/classic
 /// readouts, but the headline voltage/remaining-capacity are shown as a
@@ -107,9 +108,9 @@ class JKBMSRGaugeSparklineTemplate extends StatelessWidget {
                 TemplateDetailItem(icon: Icons.power, label: 'Avg Cell V', value: '${(bms?.avgCellVoltage ?? 0.0).toStringAsFixed(2)} V'),
                 TemplateDetailItem(icon: Icons.trending_down, label: 'Delta Cell V', value: '${(bms?.deltaCellVoltage ?? 0.0).toStringAsFixed(2)} V'),
                 TemplateDetailItem(icon: Icons.compare_arrows, label: 'Balance Curr', value: '${(bms?.balancingCurrent ?? 0.0).toStringAsFixed(2)} A'),
-                TemplateDetailItem(icon: Icons.thermostat, label: 'Battery T1', value: '${(t?.temperature1 ?? 0.0).toStringAsFixed(1)} °C'),
-                TemplateDetailItem(icon: Icons.device_thermostat, label: 'Battery T2', value: '${(t?.temperature2 ?? 0.0).toStringAsFixed(1)} °C'),
-                TemplateDetailItem(icon: Icons.memory, label: 'MOS Temp', value: '${(bms?.mosfetTemperature ?? 0.0).toStringAsFixed(1)} °C'),
+                TemplateDetailItem(icon: Icons.thermostat, label: 'Battery T1', value: formatTemperature(t?.temperature1)),
+                TemplateDetailItem(icon: Icons.device_thermostat, label: 'Battery T2', value: formatTemperature(t?.temperature2)),
+                TemplateDetailItem(icon: Icons.memory, label: 'MOS Temp', value: formatTemperature(bms?.mosfetTemperature)),
               ],
             ),
           ),

@@ -6,6 +6,7 @@ import '../typography.dart';
 import '../cell_voltage_grid.dart';
 import '../../../../models/telemetry.dart';
 import '../../../../models/telemetry_history_point.dart';
+import '../../../../utils/temperature_format.dart';
 
 /// Monospace terminal-readout layout — combines the dense stat block from
 /// the Classic Readout template with a gauge/sparkline pair, under
@@ -118,9 +119,9 @@ class JKBMSRTerminalReadoutTemplate extends StatelessWidget {
               TemplateDetailItem(icon: Icons.power, label: 'Avg Cell Voltage', value: '${(bms?.avgCellVoltage ?? 0.0).toStringAsFixed(3)} V'),
               TemplateDetailItem(icon: Icons.trending_down, label: 'Cell Delta', value: '${((bms?.deltaCellVoltage ?? 0.0) * 1000).toStringAsFixed(0)} mV'),
               TemplateDetailItem(icon: Icons.compare_arrows, label: 'Balance Current', value: '${(bms?.balancingCurrent ?? 0.0).toStringAsFixed(2)} A'),
-              TemplateDetailItem(icon: Icons.thermostat, label: 'Temp Sensor 1', value: '${(t?.temperature1 ?? 0.0).toStringAsFixed(1)} °C'),
-              TemplateDetailItem(icon: Icons.device_thermostat, label: 'Temp Sensor 2', value: '${(t?.temperature2 ?? 0.0).toStringAsFixed(1)} °C'),
-              TemplateDetailItem(icon: Icons.memory, label: 'MOSFET Temp', value: '${(bms?.mosfetTemperature ?? 0.0).toStringAsFixed(1)} °C'),
+              TemplateDetailItem(icon: Icons.thermostat, label: 'Temp Sensor 1', value: formatTemperature(t?.temperature1)),
+              TemplateDetailItem(icon: Icons.device_thermostat, label: 'Temp Sensor 2', value: formatTemperature(t?.temperature2)),
+              TemplateDetailItem(icon: Icons.memory, label: 'MOSFET Temp', value: formatTemperature(bms?.mosfetTemperature)),
             ],
           ),
         ),

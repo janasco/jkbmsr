@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../widgets/shared/design_system/colors.dart';
 import '../../../widgets/shared/design_system/tokens.dart';
 import '../../../widgets/shared/design_system/typography.dart';
+import '../../../utils/temperature_format.dart';
 
 /// Temperature tiles in the web style: icon on top, big value, sensor label,
 /// a qualitative sublabel (Cold / Normal / Warm / Hot) and a mini level bar.
@@ -99,9 +100,10 @@ class _TempTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = _tempColor(context, value);
-    final hot = value >= 50;
-    final fill = (value / 80).clamp(0.05, 1.0);
+    final reported = isReportedTemperature(value);
+    final color = reported ? _tempColor(context, value) : context.colors.textMuted;
+    final hot = reported && value >= 50;
+    final fill = reported ? (value / 80).clamp(0.05, 1.0) : 0.0;
     return Container(
       padding: const EdgeInsets.all(JKBMSRTokens.space12),
       decoration: BoxDecoration(
@@ -121,7 +123,7 @@ class _TempTile extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              '${value.toStringAsFixed(1)}°',
+              formatTemperatureValue(value),
               maxLines: 1,
               style: JKBMSRTypography.monoTechnical.copyWith(
                 color: color,
@@ -150,7 +152,7 @@ class _TempTile extends StatelessWidget {
           ),
           const SizedBox(height: JKBMSRTokens.space4),
           Text(
-            _tempMood(value),
+            reported ? _tempMood(value) : 'Not connected',
             style: JKBMSRTypography.label.copyWith(
               color: context.colors.textMuted,
               fontSize: 10.0,

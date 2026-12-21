@@ -5,6 +5,7 @@ import '../tokens.dart';
 import '../typography.dart';
 import '../cell_voltage_grid.dart';
 import '../../../../models/telemetry.dart';
+import '../../../../utils/temperature_format.dart';
 
 /// A desktop-oriented "at a glance" layout (status | electricals | cells |
 /// thermal side by side) — jkbmsr-web collapses this to a single column
@@ -123,14 +124,14 @@ class JKBMSRAtAGlanceStripTemplate extends StatelessWidget {
             [
               Row(
                 children: [
-                  Expanded(child: _bigStat(context, Icons.thermostat, 'Battery T1', '${(t?.temperature1 ?? 0.0).toStringAsFixed(1)} °C')),
-                  Expanded(child: _bigStat(context, Icons.device_thermostat, 'Battery T2', '${(t?.temperature2 ?? 0.0).toStringAsFixed(1)} °C')),
+                  Expanded(child: _bigStat(context, Icons.thermostat, 'Battery T1', formatTemperature(t?.temperature1))),
+                  Expanded(child: _bigStat(context, Icons.device_thermostat, 'Battery T2', formatTemperature(t?.temperature2))),
                 ],
               ),
               const SizedBox(height: JKBMSRTokens.space12),
               TemplateDetailPanel(
                 items: [
-                  TemplateDetailItem(icon: Icons.memory, label: 'MOSFET Temp', value: '${(bms?.mosfetTemperature ?? 0.0).toStringAsFixed(1)} °C'),
+                  TemplateDetailItem(icon: Icons.memory, label: 'MOSFET Temp', value: formatTemperature(bms?.mosfetTemperature)),
                   TemplateDetailItem(icon: Icons.compare_arrows, label: 'Balance Curr.', value: '${(bms?.balancingCurrent ?? 0.0).toStringAsFixed(2)} A'),
                 ],
               ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/bms_models.dart';
 import 'motion_kit.dart';
+import '../utils/temperature_format.dart';
 
 class TemperaturesSection extends StatelessWidget {
   final BmsStatus status;
@@ -17,11 +18,11 @@ class TemperaturesSection extends StatelessWidget {
     final mutedText = const Color(0xFF64748B);
 
     final temps = [
-      _TempData(label: 'MOS', temp: isConnected ? '${status.mosTemp.toStringAsFixed(1)} °C' : '-', icon: Icons.memory_rounded),
+      _TempData(label: 'MOS', temp: isConnected ? formatTemperature(status.mosTemp) : '-', icon: Icons.memory_rounded),
       _TempData(
-          label: 'Battery T1', temp: isConnected ? '${status.t1Temp.toStringAsFixed(1)} °C' : '-', icon: Icons.device_thermostat_rounded),
+          label: 'Battery T1', temp: isConnected ? formatTemperature(status.t1Temp) : '-', icon: Icons.device_thermostat_rounded),
       _TempData(
-          label: 'Battery T2', temp: isConnected ? '${status.t2Temp.toStringAsFixed(1)} °C' : '-', icon: Icons.device_thermostat_rounded),
+          label: 'Battery T2', temp: isConnected ? formatTemperature(status.t2Temp) : '-', icon: Icons.device_thermostat_rounded),
     ];
 
     return Column(

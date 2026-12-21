@@ -5,6 +5,7 @@ import '../tokens.dart';
 import '../typography.dart';
 import '../cell_voltage_grid.dart';
 import '../../../../models/telemetry.dart';
+import '../../../../utils/temperature_format.dart';
 
 /// Status-focused dashboard layout: a top row of connectivity/error/balancing
 /// pills, voltage/current/power headline cards, and SoC/SoH shown side by
@@ -38,9 +39,9 @@ class JKBMSRStatusPillsTemplate extends StatelessWidget {
     final charging = current > 0.05;
     final discharging = current < -0.05;
     final hasError = (bms?.errorsBitmask ?? 0) != 0;
-    final temps = [t?.temperature1 ?? 0.0, t?.temperature2 ?? 0.0, bms?.mosfetTemperature ?? 0.0];
-    final minTemp = temps.reduce((a, b) => a < b ? a : b);
-    final maxTemp = temps.reduce((a, b) => a > b ? a : b);
+    final temps = reportedTemperatures([t?.temperature1, t?.temperature2, bms?.mosfetTemperature]);
+    final minTemp = temps.isEmpty ? null : temps.reduce((a, b) => a < b ? a : b);
+    final maxTemp = temps.isEmpty ? null : temps.reduce((a, b) => a > b ? a : b);
     final powerState = charging ? 'Charging' : discharging ? 'Discharging' : 'Idle';
     final online = deviceStatus.toLowerCase() == 'online';
     final stateOfHealth = bms?.stateOfHealth;
@@ -103,8 +104,8 @@ class JKBMSRStatusPillsTemplate extends StatelessWidget {
               TemplateDetailItem(icon: Icons.trending_down, label: 'Delta Cell Vol', value: '${(bms?.deltaCellVoltage ?? 0.0).toStringAsFixed(3)} V'),
               TemplateDetailItem(icon: Icons.compare_arrows, label: 'Balance Cur', value: '${(bms?.balancingCurrent ?? 0.0).toStringAsFixed(2)} A'),
               TemplateDetailItem(icon: Icons.autorenew, label: 'Cycle', value: '${bms?.cycleCount ?? 0}'),
-              TemplateDetailItem(icon: Icons.thermostat, label: 'Min Temp', value: '${minTemp.toStringAsFixed(1)} °C'),
-              TemplateDetailItem(icon: Icons.device_thermostat, label: 'Max Temp', value: '${maxTemp.toStringAsFixed(1)} °C'),
+              TemplateDetailItem(icon: Icons.thermostat, label: 'Min Temp', value: formatTemperature(minTemp)),
+              TemplateDetailItem(icon: Icons.device_thermostat, label: 'Max Temp', value: formatTemperature(maxTemp)),
             ],
           ),
         ),

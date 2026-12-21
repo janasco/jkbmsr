@@ -3,6 +3,7 @@ import '../models/bms_models.dart';
 import 'adaptive_chip_row.dart';
 import 'motion_kit.dart';
 import 'soc_ring.dart';
+import '../utils/temperature_format.dart';
 
 /// The primary "at a glance" summary for the connected BMS: a live
 /// charge/discharge badge, an animated SOC banner with capacity and cycle
@@ -71,8 +72,9 @@ class BatteryHeroCard extends StatelessWidget {
                 ? ('DISCHARGING (${current.toStringAsFixed(1)} A)', _skyBlue, Icons.arrow_downward_rounded)
                 : ('STANDBY', _muted, Icons.battery_std_rounded);
 
-    final maxTemp = [status.t1Temp, status.t2Temp, status.mosTemp].reduce((a, b) => a > b ? a : b);
-    final tempColor = !live ? _muted : (maxTemp > 50 ? _red : _blue);
+    final temps = reportedTemperatures([status.t1Temp, status.t2Temp, status.mosTemp]);
+    final maxTemp = temps.isEmpty ? null : temps.reduce((a, b) => a > b ? a : b);
+    final tempColor = !live ? _muted : (maxTemp != null && maxTemp > 50 ? _red : _blue);
 
     final power = status.powerW;
     final powerLabel = live
@@ -294,8 +296,8 @@ class BatteryHeroCard extends StatelessWidget {
               Expanded(
                 child: _MetricTile(
                   title: 'MOSFET / CELL TEMP',
-                  value: live ? '${status.mosTemp.toStringAsFixed(1)} °C' : '-',
-                  subValue: live ? 'Cells: ${status.t1Temp.toStringAsFixed(1)} / ${status.t2Temp.toStringAsFixed(1)} °C' : '',
+                  value: live ? formatTemperature(status.mosTemp) : '-',
+                  subValue: live ? _cellTempSummary(status.t1Temp, status.t2Temp) : '',
                   icon: Icons.thermostat_rounded,
                   accentColor: tempColor,
                   isDark: isDark,
@@ -550,4 +552,10 @@ class _SocStat extends StatelessWidget {
       ],
     );
   }
+}
+
+String _cellTempSummary(double t1, double t2) {
+  final cells = reportedTemperatures([t1, t2]);
+  if (cells.isEmpty) return 'No temperature sensor connected';
+  return 'Cells: ${cells.map((value) => value.toStringAsFixed(1)).join(' / ')} °C';
 }

@@ -4,12 +4,22 @@ import 'tokens.dart';
 import 'typography.dart';
 import 'animated_counter.dart';
 import '../../../models/telemetry.dart';
+import '../../../utils/temperature_format.dart';
 
 /// The primary "at a glance" battery card for a gateway's dashboard: an
 /// animated SOC banner, a 2x2 grid of headline metrics, and a cell-imbalance
 /// footer. Replaces the plain two-card SOC/current row that predated it —
 /// same data, laid out with the hierarchy a battery owner actually scans for
 /// first (charge level, then flow, then health).
+String _temperatureSubValue(Telemetry? telemetry) {
+  final sensors = reportedTemperatures([
+    telemetry?.temperature1,
+    telemetry?.temperature2,
+  ]);
+  if (sensors.isEmpty) return 'Not connected';
+  return 'Cells: ${sensors.map((value) => value.toStringAsFixed(1)).join(' / ')} °C';
+}
+
 class JKBMSRBatteryMetricsCard extends StatelessWidget {
   final Telemetry? telemetry;
   final String deviceName;
@@ -35,12 +45,19 @@ class JKBMSRBatteryMetricsCard extends StatelessWidget {
             ? ('DISCHARGING (${current.toStringAsFixed(1)} A)', context.colors.signal, Icons.arrow_downward)
             : ('STANDBY (0.0 A)', context.colors.textMuted, Icons.battery_std);
 
-    final maxTemp = [
-      t?.temperature1 ?? 0.0,
-      t?.temperature2 ?? 0.0,
-      t?.bms.mosfetTemperature ?? 0.0,
-    ].reduce((a, b) => a > b ? a : b);
-    final tempColor = maxTemp > 50 ? context.colors.critical : context.colors.accent;
+    final reportedTemps = reportedTemperatures([
+      t?.temperature1,
+      t?.temperature2,
+      t?.bms.mosfetTemperature,
+    ]);
+    final maxTemp = reportedTemps.isEmpty
+        ? null
+        : reportedTemps.reduce((a, b) => a > b ? a : b);
+    final tempColor = maxTemp == null
+        ? context.colors.textMuted
+        : maxTemp > 50
+            ? context.colors.critical
+            : context.colors.accent;
 
     final power = t?.power ?? 0.0;
 
@@ -235,9 +252,10 @@ class JKBMSRBatteryMetricsCard extends StatelessWidget {
               Expanded(
                 child: _AnimatedMetricTile(
                   title: 'MOSFET / CELL TEMP',
-                  value: t?.bms.mosfetTemperature ?? 0,
-                  unit: ' °C',
-                  subValue: 'Cells: ${(t?.temperature1 ?? 0).toStringAsFixed(1)} / ${(t?.temperature2 ?? 0).toStringAsFixed(1)} °C',
+                  value: maxTemp ?? 0,
+                  displayText: maxTemp == null ? '—' : null,
+                  unit: maxTemp == null ? '' : ' °C',
+                  subValue: _temperatureSubValue(t),
                   icon: Icons.thermostat,
                   accentColor: tempColor,
                   decimalPlaces: 1,
@@ -314,6 +332,8 @@ class JKBMSRBatteryMetricsCard extends StatelessWidget {
 class _AnimatedMetricTile extends StatelessWidget {
   final String title;
   final double value;
+  /// Shown instead of the animated counter when a reading is absent.
+  final String? displayText;
   final double? displayValue;
   final String unit;
   final String subValue;
@@ -324,6 +344,7 @@ class _AnimatedMetricTile extends StatelessWidget {
   const _AnimatedMetricTile({
     required this.title,
     required this.value,
+    this.displayText,
     this.displayValue,
     required this.unit,
     required this.subValue,
@@ -362,13 +383,23 @@ class _AnimatedMetricTile extends StatelessWidget {
             ],
           ),
           const SizedBox(height: JKBMSRTokens.space4),
-          JKBMSRAnimatedCounterCompact(
-            value: displayValue ?? value,
-            suffix: unit,
-            decimalPlaces: decimalPlaces,
-            color: context.colors.textPrimary,
-            style: JKBMSRTypography.monoTechnical.copyWith(color: context.colors.textPrimary, fontSize: 17.0, fontWeight: FontWeight.w700),
-          ),
+          if (displayText != null)
+            Text(
+              displayText!,
+              style: JKBMSRTypography.monoTechnical.copyWith(
+                color: context.colors.textMuted,
+                fontSize: 17.0,
+                fontWeight: FontWeight.w700,
+              ),
+            )
+          else
+            JKBMSRAnimatedCounterCompact(
+              value: displayValue ?? value,
+              suffix: unit,
+              decimalPlaces: decimalPlaces,
+              color: context.colors.textPrimary,
+              style: JKBMSRTypography.monoTechnical.copyWith(color: context.colors.textPrimary, fontSize: 17.0, fontWeight: FontWeight.w700),
+            ),
           Text(
             subValue,
             maxLines: 1,

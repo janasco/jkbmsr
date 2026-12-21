@@ -291,9 +291,10 @@ PackCheckReport _evaluatePack(PackCheckInput pack) {
       }
     }
 
-    // The API fills omitted numeric fields with 0, so a non-positive
-    // temperature is treated as unreported rather than shown as a measurement.
-    // The card currently checks heat only, not cold.
+    // The API fills omitted numeric fields with 0 (and an unconnected probe
+    // reports -200 °C, which this heat-only check also ignores), so a
+    // non-positive temperature is treated as unreported rather than shown as a
+    // measurement. The card currently checks heat only, not cold.
     final temps = <double>[
       if (pack.temperature1C != null && pack.temperature1C! > 0)
         pack.temperature1C!,

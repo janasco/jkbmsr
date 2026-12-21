@@ -5,6 +5,7 @@ import '../tokens.dart';
 import '../typography.dart';
 import '../cell_voltage_grid.dart';
 import '../../../../models/telemetry.dart';
+import '../../../../utils/temperature_format.dart';
 
 /// SoC as the hero, via a red/yellow/blue danger-zone gauge instead of a
 /// flat single-tone fill — flags low charge at a glance rather than making
@@ -91,8 +92,8 @@ class JKBMSRSeverityGaugeTemplate extends StatelessWidget {
                 TemplateDetailItem(icon: Icons.power, label: 'Avg Cell V', value: '${(bms?.avgCellVoltage ?? 0.0).toStringAsFixed(3)} V'),
                 TemplateDetailItem(icon: Icons.trending_down, label: 'Delta Cell V', value: '${((bms?.deltaCellVoltage ?? 0.0) * 1000).toStringAsFixed(0)} mV'),
                 TemplateDetailItem(icon: Icons.compare_arrows, label: 'Balance Curr', value: '${(bms?.balancingCurrent ?? 0.0).toStringAsFixed(2)} A'),
-                TemplateDetailItem(icon: Icons.thermostat, label: 'Battery T1', value: '${(t?.temperature1 ?? 0.0).toStringAsFixed(1)} °C'),
-                TemplateDetailItem(icon: Icons.memory, label: 'MOS Temp', value: '${(bms?.mosfetTemperature ?? 0.0).toStringAsFixed(1)} °C'),
+                TemplateDetailItem(icon: Icons.thermostat, label: 'Battery T1', value: formatTemperature(t?.temperature1)),
+                TemplateDetailItem(icon: Icons.memory, label: 'MOS Temp', value: formatTemperature(bms?.mosfetTemperature)),
               ],
             ),
           ),

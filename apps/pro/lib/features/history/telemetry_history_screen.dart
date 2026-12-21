@@ -14,6 +14,7 @@ import '../../services/api_client.dart';
 import '../../models/cloud_history_point.dart';
 import '../devices/widgets/kpi_strip.dart';
 import '../../utils/error_messages.dart';
+import '../../utils/temperature_format.dart';
 
 class TelemetryHistoryScreen extends StatefulWidget {
   final String? deviceId;
@@ -447,13 +448,13 @@ class _LatestKpiStrip extends StatelessWidget {
         ),
         JKBMSRKpiTileData(
           label: 'Temp 1',
-          value: _fmt(_latest((p) => p.temperature1), 1, '°C'),
+          value: _fmt(_latest((p) => isReportedTemperature(p.temperature1) ? p.temperature1 : null), 1, '°C'),
           sublabel: 'sensor',
           valueColor: context.colors.signal,
         ),
         JKBMSRKpiTileData(
           label: 'Temp 2',
-          value: _fmt(_latest((p) => p.temperature2), 1, '°C'),
+          value: _fmt(_latest((p) => isReportedTemperature(p.temperature2) ? p.temperature2 : null), 1, '°C'),
           sublabel: 'sensor',
           valueColor: context.colors.signal,
         ),

@@ -5,6 +5,7 @@ import '../tokens.dart';
 import '../typography.dart';
 import '../cell_voltage_grid.dart';
 import '../../../../models/telemetry.dart';
+import '../../../../utils/temperature_format.dart';
 
 /// Mixed-size "hero + support" grid — a wide hero voltage tile and a large
 /// SoC gauge tile, smaller tiles for everything else (Icon Tiles already
@@ -110,9 +111,9 @@ class JKBMSRMosaicGridTemplate extends StatelessWidget {
               _smallTile(context, Icons.repeat, 'Cycle Capacity', '${(bms?.cycleCapacityAh ?? 0.0).toStringAsFixed(0)} Ah'),
               _smallTile(context, Icons.trending_down, 'Delta Cell V', '${((bms?.deltaCellVoltage ?? 0.0) * 1000).toStringAsFixed(0)} mV'),
               _smallTile(context, Icons.compare_arrows, 'Balance Curr.', '${(bms?.balancingCurrent ?? 0.0).toStringAsFixed(2)} A'),
-              _smallTile(context, Icons.thermostat, 'Battery T1', '${(t?.temperature1 ?? 0.0).toStringAsFixed(1)} °C'),
-              _smallTile(context, Icons.device_thermostat, 'Battery T2', '${(t?.temperature2 ?? 0.0).toStringAsFixed(1)} °C'),
-              _smallTile(context, Icons.memory, 'MOS Temp', '${(bms?.mosfetTemperature ?? 0.0).toStringAsFixed(1)} °C'),
+              _smallTile(context, Icons.thermostat, 'Battery T1', formatTemperature(t?.temperature1)),
+              _smallTile(context, Icons.device_thermostat, 'Battery T2', formatTemperature(t?.temperature2)),
+              _smallTile(context, Icons.memory, 'MOS Temp', formatTemperature(bms?.mosfetTemperature)),
               if (stateOfHealth != null) _smallTile(context, Icons.favorite, 'State of Health', '${stateOfHealth.toStringAsFixed(0)}%'),
             ],
           ),

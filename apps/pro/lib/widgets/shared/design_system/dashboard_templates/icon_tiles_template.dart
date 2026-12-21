@@ -6,6 +6,7 @@ import '../typography.dart';
 import '../cell_voltage_grid.dart';
 import '../../../../models/telemetry.dart';
 import '../../../../models/telemetry_history_point.dart';
+import '../../../../utils/temperature_format.dart';
 
 enum _Tone { accent, signal, warning, critical, muted }
 
@@ -152,9 +153,9 @@ class JKBMSRIconTilesTemplate extends StatelessWidget {
               _IconTile(icon: Icons.power, tone: _Tone.accent, value: '${(bms?.avgCellVoltage ?? 0.0).toStringAsFixed(3)} V', label: 'Avg Cell V'),
               _IconTile(icon: Icons.trending_down, tone: _Tone.warning, value: '${((bms?.deltaCellVoltage ?? 0.0) * 1000).toStringAsFixed(0)} mV', label: 'Delta Cell V'),
               _IconTile(icon: Icons.compare_arrows, tone: _Tone.signal, value: '${(bms?.balancingCurrent ?? 0.0).toStringAsFixed(2)} A', label: 'Balance Curr.'),
-              _IconTile(icon: Icons.thermostat, tone: _Tone.warning, value: '${(t?.temperature1 ?? 0.0).toStringAsFixed(1)} °C', label: 'Battery T1'),
-              _IconTile(icon: Icons.thermostat, tone: _Tone.warning, value: '${(t?.temperature2 ?? 0.0).toStringAsFixed(1)} °C', label: 'Battery T2'),
-              _IconTile(icon: Icons.thermostat, tone: _Tone.critical, value: '${(bms?.mosfetTemperature ?? 0.0).toStringAsFixed(1)} °C', label: 'MOS Temp'),
+              _IconTile(icon: Icons.thermostat, tone: _Tone.warning, value: formatTemperature(t?.temperature1), label: 'Battery T1'),
+              _IconTile(icon: Icons.thermostat, tone: _Tone.warning, value: formatTemperature(t?.temperature2), label: 'Battery T2'),
+              _IconTile(icon: Icons.thermostat, tone: _Tone.critical, value: formatTemperature(bms?.mosfetTemperature), label: 'MOS Temp'),
               if (stateOfHealth != null)
                 _IconTile(icon: Icons.favorite, tone: _Tone.accent, value: '${stateOfHealth.toStringAsFixed(0)}%', label: 'State of Health'),
             ],
