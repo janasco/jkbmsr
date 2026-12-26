@@ -1,0 +1,99 @@
+name: jkbmsr_app
+description: "JK BMS R - one app for cloud monitoring, direct Bluetooth and anonymous data contribution. Not affiliated with JK-BMS."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+  flutter: '>=3.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^2.0.0
+  # Remote mode (absorbed from apps/pro)
+  clock: ^1.1.2
+  google_fonts: ^9.0.0
+  go_router: ^18.1.4
+  flutter_svg: ^2.0.9
+  firebase_core: ^5.1.0
+  firebase_messaging: ^17.0.1
+  google_sign_in: ^7.2.0
+  local_auth: ^3.0.2
+  mobile_scanner: ^7.5.0
+  in_app_purchase: ^3.3.0
+  in_app_purchase_android: ^0.5.5
+  # Bluetooth mode (absorbed from apps/ble)
+  webview_flutter: ^4.10.0
+  sqflite: ^2.4.1
+  path: ^1.9.0
+  google_mobile_ads: ^9.1.0
+  # Contributor mode (absorbed from apps/contributor)
+  bms_core:
+    path: ../../packages/bms_core
+  app_settings: ^9.1.0
+  # Shared by all three modes
+  http: ^1.6.0
+  shared_preferences: ^2.2.0
+  flutter_secure_storage: ^11.2.0
+  url_launcher: ^6.3.1
+  package_info_plus: ^10.2.2
+  in_app_update: ^5.0.0
+  fl_chart: ^1.3.1
+  path_provider: ^2.1.5
+  share_plus: ^13.3.1
+  universal_ble: ^3.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.1
+  in_app_purchase_platform_interface: ^1.4.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/shell/
+    - assets/remote/icon/
+    - assets/bluetooth/icon/
+    - assets/bluetooth/branding/
+    - assets/bluetooth/images/
+    - assets/contributor/branding/
+  fonts:
+    - family: PlusJakartaSans
+      fonts:
+        - asset: assets/bluetooth/fonts/PlusJakartaSans-Regular.ttf
+          weight: 400
+        - asset: assets/bluetooth/fonts/PlusJakartaSans-Medium.ttf
+          weight: 500
+        - asset: assets/bluetooth/fonts/PlusJakartaSans-SemiBold.ttf
+          weight: 600
+        - asset: assets/bluetooth/fonts/PlusJakartaSans-Bold.ttf
+          weight: 700
+    - family: IBMPlexSans
+      fonts:
+        - asset: assets/remote/fonts/IBMPlexSans-Regular.ttf
+          weight: 400
+        - asset: assets/remote/fonts/IBMPlexSans-Medium.ttf
+          weight: 500
+        - asset: assets/remote/fonts/IBMPlexSans-SemiBold.ttf
+          weight: 600
+        - asset: assets/remote/fonts/IBMPlexSans-Bold.ttf
+          weight: 700
+    - family: IBMPlexMono
+      fonts:
+        - asset: assets/remote/fonts/IBMPlexMono-Regular.ttf
+          weight: 400
+        - asset: assets/remote/fonts/IBMPlexMono-Medium.ttf
+          weight: 500
+        - asset: assets/remote/fonts/IBMPlexMono-Bold.ttf
+          weight: 700
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/shell/icon.png"
+  adaptive_icon_background: "assets/shell/icon_background.png"
+  adaptive_icon_foreground: "assets/shell/icon_foreground.png"
+  remove_alpha_ios: true
