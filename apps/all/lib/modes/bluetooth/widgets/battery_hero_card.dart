@@ -536,15 +536,20 @@ class _SocStat extends StatelessWidget {
                     letterSpacing: 0.8,
                     color: Color(0xFF64748B)),
               ),
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: textPrimary,
-                    fontFamily: 'monospace'),
+              // Capacity can be long ("218.4 / 280.0 Ah"); scale down to fit
+              // the stat column instead of cutting it off with an ellipsis.
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: textPrimary,
+                      fontFamily: 'monospace'),
+                ),
               ),
             ],
           ),

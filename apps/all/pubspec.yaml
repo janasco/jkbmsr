@@ -1,7 +1,7 @@
 name: jkbmsr_app
 description: "JK BMS R - one app for cloud monitoring, direct Bluetooth and anonymous data contribution. Not affiliated with JK-BMS."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
