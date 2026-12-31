@@ -69,7 +69,12 @@ void main() {
     testWidgets('"Not now" records a decline', (WidgetTester tester) async {
       final controller = await _pumpConsentScreen(tester);
 
-      await tester.tap(find.text(ConsentStrings.decline));
+      // The home migration notice behind the gate also offers "Not now";
+      // target the consent screen's own decline button explicitly.
+      await tester.tap(find.descendant(
+        of: find.byType(ConsentScreen),
+        matching: find.text(ConsentStrings.decline),
+      ));
       await tester.pumpAndSettle();
 
       expect(controller.hasDecision, isTrue);
@@ -105,7 +110,12 @@ void main() {
       await controller.load();
       await tester.pumpWidget(ContributorApp(consent: controller));
 
-      await tester.tap(find.text(ConsentStrings.decline));
+      // The home migration notice behind the gate also offers "Not now";
+      // target the consent screen's own decline button explicitly.
+      await tester.tap(find.descendant(
+        of: find.byType(ConsentScreen),
+        matching: find.text(ConsentStrings.decline),
+      ));
       await tester.pumpAndSettle();
       expect(find.text(ConsentStrings.title), findsNothing);
 

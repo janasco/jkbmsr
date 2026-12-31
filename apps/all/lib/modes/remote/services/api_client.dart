@@ -312,6 +312,35 @@ class APIClient with RequestDeduplicationMixin {
     return (data['user']?['authMethod'] as String?) ?? 'password';
   }
 
+  /// Reads the signed-in account's optional product-update email preference
+  /// from GET /v1/user/me. The server stores this per account and defaults it
+  /// to off; a missing field is treated as off rather than as consent.
+  Future<bool> getMarketingConsent() async {
+    final url = Uri.parse('$baseUrl/v1/user/me');
+    final response = await _client.get(url, headers: await _headers());
+    final data = _handleResponse(response) as Map<String, dynamic>;
+    final user = data['user'];
+    if (user is! Map<String, dynamic>) return false;
+    return user['marketingConsent'] == true;
+  }
+
+  /// Sets whether the signed-in account receives optional product-update
+  /// emails. Returns the value the server confirmed in its response.
+  Future<bool> setMarketingConsent(bool marketingConsent) async {
+    final url = Uri.parse('$baseUrl/v1/user/marketing-consent');
+    final response = await _client.put(
+      url,
+      headers: await _headers(),
+      body: jsonEncode({'marketingConsent': marketingConsent}),
+    );
+    final data = _handleResponse(response) as Map<String, dynamic>;
+    final confirmed = data['marketingConsent'];
+    if (confirmed is! bool) {
+      throw Exception('The server did not confirm the email update preference.');
+    }
+    return confirmed;
+  }
+
   /// The code to paste into the Contributor app. The server generates it on the
   /// first call, so this is also where an account gets one.
   /// Claim today's simulated-session points. The server owns the cap: a second

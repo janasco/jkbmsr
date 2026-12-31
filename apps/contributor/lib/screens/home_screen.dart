@@ -8,6 +8,7 @@ import '../services/coverage_service.dart';
 import '../services/pending_submission_store.dart';
 import '../widgets/app_surface.dart';
 import '../widgets/brand_mark.dart';
+import '../widgets/migration_notice.dart';
 import 'capture_screen.dart';
 import 'consent_screen.dart';
 
@@ -52,6 +53,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// A Retry or Discard is in flight.
   bool _pendingBusy = false;
+
+  /// Migration notice to JK BMS R: dismissed for this session only.
+  bool _migrationDismissed = false;
 
   @override
   void initState() {
@@ -334,6 +338,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ],
                 ),
+                // Migration notice to the unified JK BMS R app, placed below
+                // the primary capture action so it never pushes the core flow
+                // off a small screen.
+                if (!_migrationDismissed) ...[
+                  const SizedBox(height: 22),
+                  MigrationNotice(
+                    onDismiss: () => setState(() => _migrationDismissed = true),
+                  ),
+                ],
               ],
             ),
           ),

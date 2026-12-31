@@ -18,6 +18,7 @@ import 'screens/controls_screen.dart';
 import 'screens/devices_screen.dart';
 import 'screens/welcome_screen.dart';
 import 'widgets/app_update_prompt.dart';
+import 'widgets/migration_notice.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -126,6 +127,9 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
   // First-run gate: show the welcome screen until a BMS has been connected
   // at least once (a remembered last-device id exists) or the user proceeds.
   bool _showWelcome = true;
+
+  // Migration notice to JK BMS R: dismissed for this session only.
+  bool _migrationDismissed = false;
   bool _welcomeChecked = false;
 
   // Key to force recreation/relock of screens when tab is changed
@@ -474,6 +478,13 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
                           ),
                       ],
                     ),
+                  ),
+
+                // MIGRATION NOTICE to the unified JK BMS R app. Dismissible
+                // and session-only, so it never blocks a workflow.
+                if (!_migrationDismissed)
+                  MigrationNotice(
+                    onDismiss: () => setState(() => _migrationDismissed = true),
                   ),
 
                 // MAIN CONTENT VIEW (Keyed with _tabChangeCounter to automatically re-lock when switching screens)

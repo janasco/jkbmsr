@@ -8,7 +8,7 @@ publish_to: 'none'
 # The Android build reads both from here (android/app/build.gradle.kts uses
 # flutter.versionName / flutter.versionCode), and lib/services/app_info.dart
 # mirrors it by hand for the payload's `app.version`.
-version: 1.0.25+26
+version: 1.0.26+27
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -61,6 +61,9 @@ dependencies:
   # route to the only place it can be granted. See
   # lib/screens/capture_screen.dart.
   app_settings: ^9.1.0
+  # Opens the Play listing for the unified JK BMS R app from the migration
+  # notice on Home. Same family as the other two apps' external links.
+  url_launcher: ^6.3.0
 
 dev_dependencies:
   flutter_test:

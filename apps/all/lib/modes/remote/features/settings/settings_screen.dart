@@ -179,6 +179,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _biometricEnabled = false;
   bool _biometricBusy = false;
 
+  // Email updates (Account category) — an optional, account-wide product-news
+  // preference, independent of the per-gateway alert toggles. Loaded from
+  // GET /v1/user/me and saved via PUT /v1/user/marketing-consent. Starts
+  // false and stays disabled until the server's current value is read, so the
+  // switch is never shown pre-checked before the account's choice is known.
+  bool _marketingConsent = false;
+  bool _marketingConsentLoading = true;
+  bool _marketingConsentSaving = false;
+  String? _marketingConsentLoadError;
+
   // Settings hub — null shows the grouped list; set to a category key to show
   // that category's cards instead of the old single 15+-card scrolling list.
   String? _selectedCategory;
@@ -300,6 +310,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _loadAppVersion();
     _loadSessions();
     _loadBiometricPreference();
+    _loadMarketingConsent();
     _wifiSsidController.addListener(_onWifiSsidChanged);
   }
 
@@ -334,6 +345,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final enabled = await BiometricAuthService.instance.isEnabled;
     if (!mounted) return;
     setState(() => _biometricEnabled = enabled);
+  }
+
+  Future<void> _loadMarketingConsent() async {
+    setState(() {
+      _marketingConsentLoading = true;
+      _marketingConsentLoadError = null;
+    });
+    try {
+      final value = await _apiClient.getMarketingConsent();
+      if (!mounted) return;
+      setState(() {
+        _marketingConsent = value;
+        _marketingConsentLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _marketingConsentLoading = false;
+        _marketingConsentLoadError = friendlyErrorMessage(e);
+      });
+    }
+  }
+
+  Future<void> _toggleMarketingConsent(bool value) async {
+    if (_marketingConsentLoading || _marketingConsentSaving) return;
+    final previous = _marketingConsent;
+    setState(() {
+      _marketingConsent = value;
+      _marketingConsentSaving = true;
+    });
+    try {
+      final confirmed = await _apiClient.setMarketingConsent(value);
+      if (!mounted) return;
+      setState(() {
+        _marketingConsent = confirmed;
+        _marketingConsentSaving = false;
+      });
+      JKBMSRToast.show(
+        context,
+        confirmed ? 'Email updates turned on' : 'Email updates turned off',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final message = friendlyErrorMessage(e);
+      setState(() {
+        _marketingConsent = previous;
+        _marketingConsentSaving = false;
+      });
+      JKBMSRToast.show(
+        context,
+        'Could not update email updates. $message',
+        isError: true,
+      );
+    }
   }
 
   // Custom Tabs (Android) / SFSafariViewController (iOS) — a real browser
@@ -1221,6 +1286,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Widget _emailUpdatesCard() {
+    final busy = _marketingConsentLoading || _marketingConsentSaving;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(JKBMSRTokens.space24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.mail_outline, size: 20, color: context.colors.accent),
+                const SizedBox(width: JKBMSRTokens.space8),
+                Expanded(
+                  child: Text('Email Updates', style: JKBMSRTypography.cardHeading),
+                ),
+              ],
+            ),
+            const SizedBox(height: JKBMSRTokens.space8),
+            Text(
+              'Optional product news, new features, and occasional tips by email. '
+              'Off by default, and separate from essential account and alert emails. '
+              'You can opt out anytime.',
+              style: JKBMSRTypography.bodySecondary,
+            ),
+            const SizedBox(height: JKBMSRTokens.space8),
+            SwitchListTile(
+              key: const ValueKey('email-updates-switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Send me email updates'),
+              subtitle: Text(
+                _marketingConsentLoading
+                    ? 'Checking your current preference'
+                    : _marketingConsentSaving
+                        ? 'Saving'
+                        : _marketingConsent
+                            ? 'On. You can turn this off anytime.'
+                            : 'Off. Only essential account and alert emails are sent.',
+                style: JKBMSRTypography.bodySecondary,
+              ),
+              value: _marketingConsent,
+              activeThumbColor: context.colors.accent,
+              onChanged: busy ? null : _toggleMarketingConsent,
+              secondary: busy
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : null,
+            ),
+            if (_marketingConsentLoadError != null) ...[
+              const SizedBox(height: JKBMSRTokens.space8),
+              Row(
+                children: [
+                  Icon(Icons.error_outline, size: 16, color: context.colors.warning),
+                  const SizedBox(width: JKBMSRTokens.space8),
+                  Expanded(
+                    child: Text(
+                      'Email updates preference could not be loaded. $_marketingConsentLoadError',
+                      style: JKBMSRTypography.bodySecondary
+                          .copyWith(color: context.colors.warning),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _marketingConsentLoading ? null : _loadMarketingConsent,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showLogoutDialog() {
     showDialog(
       context: context,
@@ -1779,6 +1920,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const _AchievementsCard(),
           const SizedBox(height: JKBMSRTokens.space16),
           _securityCard(),
+          const SizedBox(height: JKBMSRTokens.space16),
+          _emailUpdatesCard(),
           const SizedBox(height: JKBMSRTokens.space16),
           _recentSignInsCard(),
           const SizedBox(height: JKBMSRTokens.space16),

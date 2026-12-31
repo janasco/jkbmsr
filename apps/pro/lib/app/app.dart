@@ -4,6 +4,7 @@ import '../services/api_client.dart';
 import '../widgets/shared/design_system/colors.dart';
 import '../widgets/shared/design_system/components.dart';
 import '../widgets/shared/design_system/jkbmsr_bottom_nav.dart';
+import '../widgets/migration_notice.dart';
 import 'back_intent.dart';
 
 /// The root layout shell for the JK BMS Remote app.
@@ -25,6 +26,9 @@ class JKBMSRShellLayout extends StatefulWidget {
 }
 
 class _JKBMSRShellLayoutState extends State<JKBMSRShellLayout> {
+  // Session-only: dismissed for this run, shown again after a restart.
+  bool _showMigrationNotice = true;
+
   int _getSelectedIndex() {
     final r = widget.currentRoute;
     if (r.startsWith('/cells')) return 1;
@@ -98,7 +102,16 @@ class _JKBMSRShellLayoutState extends State<JKBMSRShellLayout> {
                 onNavigate: (route) => widget.onNavigate(_routeWithDevice(route)),
               ),
             Expanded(
-              child: widget.child,
+              child: Column(
+                children: [
+                  if (_showMigrationNotice)
+                    MigrationNotice(
+                      onDismiss: () =>
+                          setState(() => _showMigrationNotice = false),
+                    ),
+                  Expanded(child: widget.child),
+                ],
+              ),
             ),
           ],
         ),
